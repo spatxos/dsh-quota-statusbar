@@ -1,6 +1,7 @@
 url: https://github.com/spatxos/dsh-quota-statusbar
 name: spatxos/dsh-quota-statusbar
 category: usage
+icon: https://raw.githubusercontent.com/spatxos/dsh-quota-statusbar/main/assets/icon-180.png
 description:
   en: 'Model-following quota & remaining allowance chip, clickable Speed/Token/Tool dashboards, and template status bar supporting ZCode/BigModel, DeepSeek, all 42 DSH providers, and NewAPI/Sub2API/CPA relays (inspired by dsh-statusbar-config and zcode-token-usage-statusbar).'
   zh: '按当前模型自动切换的套餐用量/余量胶囊、可点击生成速度/Token/工具仪表盘与可配置模板状态栏，支持 ZCode/BigModel、DeepSeek、全部 42 家 DSH 供应商与 NewAPI/Sub2API/CPA 中转（参考 dsh-statusbar-config 与 zcode-token-usage-statusbar）。'

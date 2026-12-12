@@ -1,8 +1,20 @@
 # dsh-quota-statusbar
 
+<p align="center">
+  <img src="assets/icon-180.png" width="96" height="96" alt="dsh-quota-statusbar icon" />
+</p>
+
 DeepSeek Harness（DSH）综合用量额度与交互状态栏插件。
 
 > **参考致谢**：本插件在状态栏模板语法与交互设计上参考了 [`MannixHu/dsh-statusbar-config`](https://github.com/MannixHu/dsh-statusbar-config) 与 [`zcode-token-usage-statusbar`](https://github.com/xhwxt/zcode-token-usage-statusbar)（及 [`ByteRax/zcode-token-usage-statusbar`](https://github.com/ByteRax/zcode-token-usage-statusbar)），针对 DeepSeek Harness 0.2.x 原生 Cordis 架构全新实现，零外部运行依赖。
+
+## 界面预览
+
+![实时套餐用量与余量 · 按模型自动切换](assets/screenshot-1-quota.png)
+
+![生成速度日历热力图 · Token 与工具明细](assets/screenshot-2-speed.png)
+
+![全量对接 42 家 DSH 供应商与 NewAPI / CPA 中转](assets/screenshot-3-providers.png)
 
 ## 安装
 
