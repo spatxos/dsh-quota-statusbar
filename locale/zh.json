@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "用量额度与综合状态栏",
+    "description": "参考 dsh-statusbar-config 与 zcode-token-usage-statusbar 插件设计：在输入框右侧与底部展示按当前模型自动切换的套餐用量/余量胶囊、可点击交互统计弹窗（生成速度日历热力图、Token 用量、工具调用、⚙ 快捷开关，支持最近单次/会话均速切换）与可配置模板状态栏。开箱支持 ZCode/BigModel、DeepSeek（API Key 与账号登录双路）、全部 42 家 DSH 第三方提供商、全部 4 种自定义 API 协议、NewAPI/Sub2API/CPA 中转及本地脚本拓展。可在「设置 → 插件」或底部 ⚙ 配置；只读访问 DSH 凭据与可选本机 ZCode/CLI 文件。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

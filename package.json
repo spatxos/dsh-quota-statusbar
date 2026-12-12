@@ -1,0 +1,76 @@
+{
+  "name": "dsh-quota-statusbar",
+  "version": "0.5.2",
+  "description": "Comprehensive quota, remaining allowance, and interactive status bar for DeepSeek Harness — inspired by dsh-statusbar-config and zcode-token-usage-statusbar. Live ZCode/BigModel & DeepSeek quota, all 42 DSH third-party providers, all 4 custom API protocols, NewAPI/Sub2API/CPA relays, and clickable Speed/Token/Tool dashboards.",
+  "type": "module",
+  "icon": "icon.svg",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "docs/preview.svg",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node --check src/host/settings.js && node --check src/host/analytics.js && node --check src/host/zcode-decrypt.js && node --check src/host/adapters/types.js && node --check src/host/adapters/zcode-bigmodel.js && node --check src/host/adapters/builtin-providers.js && node --check src/host/adapters/custom-http.js && node --check src/host/adapters/dsh-dynamic.js && node --check src/host/adapters/registry.js",
+    "test": "node --test tests/quota-statusbar.test.mjs",
+    "prepack": "npm run check && npm test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-model-selection"
+      ]
+    }
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "status-bar",
+    "quota",
+    "usage",
+    "zcode",
+    "bigmodel",
+    "newapi",
+    "cliproxyapi",
+    "plugin"
+  ],
+  "author": "spatxos <spatxos@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spatxos/dsh-quota-statusbar.git"
+  },
+  "homepage": "https://github.com/spatxos/dsh-quota-statusbar#readme",
+  "bugs": {
+    "url": "https://github.com/spatxos/dsh-quota-statusbar/issues"
+  },
+  "engines": {
+    "node": ">=22.15.0",
+    "dsh": ">=0.2.0-0"
+  }
+}

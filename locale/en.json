@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Quota & status bar",
+    "description": "Inspired by dsh-statusbar-config and zcode-token-usage-statusbar: displays a model-following plan quota/remaining chip, clickable Speed/Token/Tool analytics dashboards (latest single-step or session average tok/s), and a template status bar below the composer. Supports ZCode/BigModel, DeepSeek (API key & signed-in account), all 42 DSH third-party providers, all 4 custom model API protocols, NewAPI/Sub2API/CPA relays, and ~/.dsh/quota-adapters/ scripts. Configure in Settings → Plugins or via the dock ⚙ button; reads DSH credentials and optional local ZCode/CLI files (toggleable).",
+    "detail": "docs/DETAIL.md"
+  }
+}

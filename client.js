@@ -1,0 +1,4355 @@
+/**
+ * Browser client half of dsh-quota-statusbar.
+ *
+ * Contributes:
+ *  - `conversation.input.right`: model-following Quota Chip + Portal Popover
+ *  - `conversation.composer.dock`: uncluttered, clickable ZCode-style bottom statusbar
+ *    (Speed / Session / Today / Total / Tools / Gear quick-settings — each clickable to
+ *    open an interactive Analytics Dashboard Popover with Speed Calendar Heatmap,
+ *    Token Breakdown, and Tool Latency Ranking) + clean shadowing of duplicate native pills
+ *  - `plugins.bundle.config`: 3-tab settings card (Display & Template, Providers, Extensions)
+ *
+ * Uses only browser-bundled `react` and `react-dom` plus DSH `--dsw-*` theme tokens.
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-quota-statusbar',
+  factory(require) {
+    const React = require('react');
+    const ReactDOM = require('react-dom');
+    const h = React.createElement;
+    const Fragment = React.Fragment;
+
+    const PLUGIN_ID = 'dsh-quota-statusbar';
+    const LOCALE_NS = 'dsh-quota-statusbar';
+    const STYLE_ID = 'dsh-quota-statusbar/styles';
+    const API_BASE_REL = 'quota-statusbar/api';
+
+    /* =========================================================================
+     * Localization (zh / en)
+     * ======================================================================= */
+    const zh = {
+      '__lang': 'zh',
+      'chip.loading': '拉取额度…',
+      'chip.unconfigured': '待配置',
+      'chip.stub': '可拓展',
+      'chip.connected': '已连接',
+      'chip.authFailed': '鉴权失败',
+      'chip.error': '查询失败',
+      'chip.ariaPrefix': '当前套餐额度，点击立即刷新，悬停查看详情：',
+      'pop.planTitle': '套餐额度',
+      'pop.balanceTitle': '账号余额',
+      'pop.telemetryTitle': '供应商用量',
+      'pop.protocol': 'API 协议',
+      'pop.todayUsage': '今日用量',
+      'pop.speed': '生成速度',
+      'pop.validUntil': '有效期至',
+      'pop.renewsAt': '下次续费',
+      'pop.used': '已用',
+      'pop.remaining': '剩余',
+      'pop.remainShort': '余',
+      'pop.reset': '重置',
+      'pop.expires': '到期',
+      'pop.coverage': '覆盖范围',
+      'pop.currentModel': '当前',
+      'pop.previewBadge': '预览其他源',
+      'pop.pinnedPrefix': '固定源',
+      'pop.close': '关闭弹窗',
+      'pop.tools': '工具调用',
+      'pop.balance': '当前余额',
+      'pop.updatedAt': '更新于',
+      'pop.stale': '（使用缓存，拉新失败）',
+      'pop.refresh': '刷新',
+      'pop.refreshing': '刷新中…',
+      'pop.modeUsed': '已用',
+      'pop.modeRemaining': '余量',
+      'pop.modeBoth': '双显',
+      'pop.autoFollow': '跟随模型',
+      'pop.defaultNote': '套餐池为账号级：同账号所有模型共用，不是单个模型独享。单击胶囊立即刷新，悬停仅查看详情。',
+      'pop.settingsHint': '可在「设置 → 插件 → 用量额度与综合状态栏」配置密钥或自定义适配器。',
+
+      // Dock items & interactive analytics popovers
+      'dock.speedTip': '点击查看生成速度仪表盘与日历热力图',
+      'dock.sessionTip': '点击查看当前会话 Token 用量明细',
+      'dock.todayTip': '点击查看今日 Token 与模型分布',
+      'dock.totalTip': '点击查看全部会话 Token 统计',
+      'dock.toolsTip': '点击查看工具调用统计与耗时分布',
+      'dock.gearTip': '快捷显示设置（控制底部状态栏显示项，减少拥挤）',
+      'dock.todayTag': '今日',
+      'dock.totalTag': '全局',
+      'dock.reqsSuffix': '次',
+      'dock.sessSuffix': '会话',
+      'dock.ttftPrefix': '首字',
+      'dock.cachePrefix': '缓存',
+
+      'an.tabSpeed': '生成速度',
+      'an.tabTokens': 'Token 用量',
+      'an.tabTools': '工具调用',
+      'an.scopeLabel': '范围',
+      'an.scopeRecent': '最近',
+      'an.scopeSession': '会话',
+      'an.scopeProject': '项目',
+      'an.scopeAll': '全部',
+      'an.rangeLabel': '时间',
+      'an.rangeRecent': '最近',
+      'an.rangeToday': '今天',
+      'an.range7d': '近7天',
+      'an.rangeMonth': '本月',
+      'an.rangeAll': '全部',
+      'an.modelFilter': '模型筛选',
+      'an.selectedModels': '已选 {sel}/{total}',
+      'an.avgSpeedHead': '平均速度 · {models} 模型 · {turns} 轮',
+      'an.tierFast': '快 · ≥70 t/s',
+      'an.tierMid': '一般 · 40–70 t/s',
+      'an.tierSlow': '较慢 · <40 t/s',
+      'an.modelDist': '所选模型分布 · 按请求数',
+      'an.colModel': '模型',
+      'an.colSpeed': '均速',
+      'an.colShare': '占比',
+      'an.colTokens': '总量',
+      'an.colCache': '缓存',
+      'an.colReqs': '请求',
+      'an.maxDaily': '最高日均',
+      'an.minDaily': '最低日均',
+      'an.latestDaily': '最近日均',
+      'an.calTitle': '日均生成速度',
+      'an.trendTitle': '最近请求速度趋势',
+      'an.viewCal': '月历',
+      'an.viewTrend': '趋势',
+      'an.noData': '当前筛选范围内暂无采样记录',
+      'an.loading': '正在加载统计数据…',
+      'an.tokHero': '累计消耗 Token',
+      'an.tokInput': '计费输入',
+      'an.tokCacheRead': '缓存读取',
+      'an.tokOutput': '模型输出',
+      'an.tokTurnsReqs': '{turns} 轮 · {reqs} 次请求 · {sessions} 会话',
+      'an.tokDailyTitle': '按日 Token 消耗',
+      'an.toolHero': '累计工具调用',
+      'an.toolErrors': '失败 {n} 次',
+      'an.toolSuccess': '成功率 {pct}%',
+      'an.toolTime': '工具耗时 {tool} · LLM {llm}',
+      'an.toolRankTitle': '工具调用排行与平均耗时',
+      'an.gearTitle': '状态栏快捷开关',
+      'an.gearHint': '按需勾选，保持底部简洁不拥挤；完整模板与多供应商设置见「设置 → 插件」。',
+      'item.speed': '生成速度 (tok/s)',
+      'item.ttft': '首字延迟 (TTFT)',
+      'item.session': '本会话入/出 Token',
+      'item.cache': '缓存命中率',
+      'item.counts': '轮数与步数',
+      'item.durations': 'LLM / 工具耗时',
+      'item.today': '今日总用量',
+      'item.total': '全局历史用量',
+      'item.tools': '工具调用与报错',
+      'sec.hideExtStats': '合并隐藏 dsh-statusbar-config 行',
+      'sec.hideExtStatsHint': '关闭后将保留原 dsh-statusbar-config 统计行并排显示。',
+      'dock.activityTip': '点击查看耗时与工具调用明细',
+
+      // Settings Card
+      'card.title': '用量额度与综合状态栏',
+      'card.description': '按当前模型自动切换套餐用量/余量胶囊、悬浮明细、可点击速度/Token/工具仪表盘与模板状态栏，支持多供应商与自定义拓展。',
+      'tab.display': '显示与模板',
+      'tab.providers': '模型与供应商',
+      'tab.extensions': '拓展适配器',
+      'sec.enabled': '启用综合插件',
+      'sec.enabledHint': '关闭后隐藏额度胶囊与自定义状态栏。',
+      'sec.chipPlacement': '额度胶囊位置',
+      'sec.chipPlacementHint': '推荐放在输入框右侧工具栏（紧邻模型选择器），也可放到底部状态栏或双处显示。',
+      'place.composer': '输入框右侧（推荐）',
+      'place.dock': '底部状态栏',
+      'place.both': '两处同时显示',
+      'place.hidden': '隐藏胶囊',
+      'sec.displayMode': '用量 / 余量显示口径',
+      'sec.displayModeHint': '一键切换显示「已用%」、「剩余%」或「双显」；颜色预警始终按实际已用压力判定。',
+      'sec.speedMode': 'Token 生成速度口径',
+      'sec.speedModeHint': '「最近单次」展示最近一次完成回复的实时速度（随每次回答变化）；「会话均速」展示当前会话累计平均速度。',
+      'speed.latest': '最近单次',
+      'speed.average': '会话均速',
+      'sec.statusbarEnabled': '显示底部综合状态栏',
+      'sec.statusbarEnabledHint': '在输入框下方显示可点击的速度、用量、工具短胶囊，点击各项展开交互明细弹窗。',
+      'sec.replaceNative': '替代 DSH 默认统计栏',
+      'sec.replaceNativeHint': '开启后自动隐藏 DSH 默认统计胶囊与旧统计行，彻底消除底部拥挤。',
+      'sec.dockItems': '底部默认显示项（模板留空时生效）',
+      'sec.dockItemsHint': '建议保持 3–4 项最清爽，其余项可随时在底部 ⚙ 快捷面板切换。',
+      'sec.template': '自定义文本模板（${变量} 语法，留空使用交互胶囊栏）',
+      'sec.templateHint': '填写后以单行模板展示；点击下方变量芯片插入到光标处，回车或失焦即保存。',
+      'sec.templatePlaceholder': '留空=ZCode 风格可点击交互状态栏；或输入如 ${tps} tok/s | 缓存 ${cache}% | ${quota}',
+      'sec.presets': '快捷预设',
+      'preset.default': '交互胶囊栏（推荐）',
+      'preset.zcode': 'ZCode 文本条',
+      'preset.compact': '精简速率+余量',
+      'preset.perf': '经典性能行',
+      'sec.refreshInterval': '后台缓存周期',
+      'interval.60': '1 分钟',
+      'interval.180': '3 分钟',
+      'interval.300': '5 分钟',
+      'interval.600': '10 分钟',
+      'interval.900': '15 分钟',
+      'sec.hoverRefresh': '悬停自动拉新（默认关闭，1 分钟节流）',
+      'sec.hoverRefreshHint': '默认关闭以避免悬停闪动；单击胶囊即可立即刷新，后台仍按缓存周期静默更新。',
+      'sec.zcodeFallback': '允许读取 ZCode 本地 OAuth 凭据',
+      'sec.zcodeFallbackHint': '当 DSH 未单独配置密钥时，只读解密 ~/.zcode/v2/credentials.json 获取套餐额度。',
+      'sec.localDiscovery': '自动发现本机 CLI 凭据',
+      'sec.localDiscoveryHint': '只读检测 ~/.codex、~/.claude、~/.gemini、~/.copilot、~/.workbuddy 凭据或安装目录。',
+      'sec.routingMode': '数据源切换策略',
+      'sec.autoFollow': '按当前会话所选模型自动切换',
+      'sec.autoFollowHint': '切换模型时自动匹配对应供应商适配器（GLM→ZCode、DeepSeek→DeepSeek、Claude→Claude、Codex→Codex 等）。',
+      'sec.pinnedAdapter': '固定数据源（关闭自动切换时生效）',
+      'prov.test': '测试',
+      'prov.testing': '测试中…',
+      'prov.config': '配置',
+      'prov.close': '收起',
+      'prov.saveKey': '保存密钥',
+      'prov.clearKey': '清除密钥',
+      'prov.saveOverride': '保存覆盖项',
+      'prov.apiKeyLabel': '凭据密钥（安全存入 DSH 凭据库，不写明文配置）',
+      'prov.apiKeyPlaceholder': '输入 API Key 或 OAuth Token…',
+      'prov.baseUrlLabel': '自定义端点 / Base URL（留空使用官方默认）',
+      'prov.patternsLabel': '额外模型/供应商匹配正则（逗号分隔，留空使用内置规则）',
+      'prov.patternsPlaceholder': '例：my-glm-proxy, custom-glm-.*',
+      'prov.source': '当前数据源',
+      'prov.noSource': '未检测到凭据',
+      'prov.keySaved': '已安全保存',
+      'ext.customTitle': '自定义中转站与网关适配器（NewAPI / Sub2API / CPA / 自定义 JSON）',
+      'ext.customHint': '一键接入 NewAPI / OneAPI / Sub2API / CPA (CLIProxyAPI) / OpenRouter 或任意 JSON 接口；中转协议自动识别，无需手写路径。',
+      'ext.addCustom': '添加自定义适配器',
+      'ext.remove': '删除',
+      'ext.dropinTitle': '本地脚本适配器目录（高级拓展）',
+      'ext.dropinHint': '将导出 default { id, name, match, resolveSource, fetch } 的 .mjs 文件放入该目录即可热加载拓展任意供应商（也可覆盖内置适配器）。',
+      'ext.reloadDropin': '重新加载本地适配器',
+      'btn.reset': '恢复默认',
+      'msg.saved': '已保存并即时生效',
+      'msg.resetDone': '已恢复默认设置',
+      'msg.keySaved': '凭据已安全存入 DSH 凭据库',
+      'msg.keyCleared': '已清除凭据',
+      'msg.reloaded': '已重新加载外部适配器',
+      'tier.verified': '已实测',
+      'tier.official': '官方',
+      'tier.beta': 'Beta',
+      'tier.extensible': '可扩展',
+      'tier.custom': '自定义',
+      'tier.dropin': '脚本',
+      'tier.plugin': '插件',
+      'var.tps': '生成速度（tok/s，跟随最近单次/会话均速设置），如 198',
+      'var.tpsLatest': '最近单次生成速度（tok/s），如 198',
+      'var.tpsAvg': '本会话平均生成速度（tok/s），如 164',
+      'var.ttft': '首 token 平均延迟（秒），如 3.2',
+      'var.cache': '缓存命中率（不含 %），如 93',
+      'var.input': '计费输入 Token（紧凑格式），如 124.5K',
+      'var.output': '输出 Token（紧凑格式），如 8.2K',
+      'var.turns': '对话轮数',
+      'var.steps': 'Agent 步数',
+      'var.llm': 'LLM 累计耗时，如 2m10s',
+      'var.tool': '工具调用累计耗时，如 42s',
+      'var.model': '当前会话选中模型名，如 GLM-5.4',
+      'var.provider': '当前供应商 ID，如 zai-coding-cn',
+      'var.plan': '当前套餐名称，如 GLM Coding Max · V3',
+      'var.quota': '当前模型额度摘要（随已用/余量口径切换）',
+      'var.quota5h': '5小时窗口已用%，如 36%',
+      'var.quota7d': '本周窗口已用%，如 74%',
+      'var.remain5h': '5小时窗口余量%，如 64%',
+      'var.remain7d': '本周窗口余量%，如 26%',
+      'var.balance': '账号余额（余额型供应商），如 ¥48.20',
+    };
+
+    const en = {
+      '__lang': 'en',
+      'chip.loading': 'Loading quota…',
+      'chip.unconfigured': 'Setup',
+      'chip.stub': 'Extensible',
+      'chip.connected': 'Connected',
+      'chip.authFailed': 'Auth error',
+      'chip.error': 'Unavailable',
+      'chip.ariaPrefix': 'Active plan quota (click to refresh, hover for details): ',
+      'pop.planTitle': 'Plan quota',
+      'pop.balanceTitle': 'Account balance',
+      'pop.telemetryTitle': 'Provider usage',
+      'pop.protocol': 'API protocol',
+      'pop.todayUsage': 'Today usage',
+      'pop.speed': 'Speed',
+      'pop.validUntil': 'Valid until',
+      'pop.renewsAt': 'Renews',
+      'pop.used': 'Used',
+      'pop.remaining': 'Remaining',
+      'pop.remainShort': 'left',
+      'pop.reset': 'Resets',
+      'pop.expires': 'Expires',
+      'pop.coverage': 'Coverage',
+      'pop.currentModel': 'Active',
+      'pop.previewBadge': 'Previewing source',
+      'pop.pinnedPrefix': 'Pinned',
+      'pop.close': 'Close popover',
+      'pop.tools': 'Tool calls',
+      'pop.balance': 'Balance',
+      'pop.updatedAt': 'Updated',
+      'pop.stale': ' (cached, refresh failed)',
+      'pop.refresh': 'Refresh',
+      'pop.refreshing': 'Refreshing…',
+      'pop.modeUsed': 'Used',
+      'pop.modeRemaining': 'Left',
+      'pop.modeBoth': 'Both',
+      'pop.autoFollow': 'Follow model',
+      'pop.defaultNote': 'Account-level pool shared by all models on this account. Click chip to refresh immediately; hover previews details.',
+      'pop.settingsHint': 'Configure keys or custom adapters in Settings → Plugins → Quota & status bar.',
+
+      'dock.speedTip': 'Click to open Generation Speed dashboard & calendar heatmap',
+      'dock.sessionTip': 'Click to open Session Token usage breakdown',
+      'dock.todayTip': 'Click to open Today Token usage & model distribution',
+      'dock.totalTip': 'Click to open All-time Token analytics',
+      'dock.toolsTip': 'Click to open Tool calls & latency breakdown',
+      'dock.gearTip': 'Quick display toggles for the bottom status bar',
+      'dock.todayTag': 'Today',
+      'dock.totalTag': 'All',
+      'dock.reqsSuffix': ' req',
+      'dock.sessSuffix': ' sess',
+      'dock.ttftPrefix': 'TTFT',
+      'dock.cachePrefix': 'Cache',
+
+      'an.tabSpeed': 'Speed',
+      'an.tabTokens': 'Tokens',
+      'an.tabTools': 'Tools',
+      'an.scopeLabel': 'Scope',
+      'an.scopeRecent': 'Recent',
+      'an.scopeSession': 'Session',
+      'an.scopeProject': 'Project',
+      'an.scopeAll': 'All',
+      'an.rangeLabel': 'Range',
+      'an.rangeRecent': 'Recent',
+      'an.rangeToday': 'Today',
+      'an.range7d': '7d',
+      'an.rangeMonth': 'Month',
+      'an.rangeAll': 'All',
+      'an.modelFilter': 'Models',
+      'an.selectedModels': '{sel}/{total} selected',
+      'an.avgSpeedHead': 'Avg speed · {models} models · {turns} turns',
+      'an.tierFast': 'Fast · ≥70 t/s',
+      'an.tierMid': 'Medium · 40–70 t/s',
+      'an.tierSlow': 'Slow · <40 t/s',
+      'an.modelDist': 'Model share by requests',
+      'an.colModel': 'Model',
+      'an.colSpeed': 'Avg',
+      'an.colShare': 'Share',
+      'an.colTokens': 'Total',
+      'an.colCache': 'Cache',
+      'an.colReqs': 'Reqs',
+      'an.maxDaily': 'Peak day',
+      'an.minDaily': 'Low day',
+      'an.latestDaily': 'Latest day',
+      'an.calTitle': 'Daily average speed',
+      'an.trendTitle': 'Recent request speed trend',
+      'an.viewCal': 'Calendar',
+      'an.viewTrend': 'Trend',
+      'an.noData': 'No telemetry samples in the selected scope & range',
+      'an.loading': 'Loading analytics…',
+      'an.tokHero': 'Total tokens',
+      'an.tokInput': 'Billed input',
+      'an.tokCacheRead': 'Cache read',
+      'an.tokOutput': 'Output',
+      'an.tokTurnsReqs': '{turns} turns · {reqs} reqs · {sessions} sessions',
+      'an.tokDailyTitle': 'Daily token usage',
+      'an.toolHero': 'Total tool calls',
+      'an.toolErrors': '{n} failed',
+      'an.toolSuccess': '{pct}% success',
+      'an.toolTime': 'Tools {tool} · LLM {llm}',
+      'an.toolRankTitle': 'Tool ranking & latency',
+      'an.gearTitle': 'Quick dock settings',
+      'an.gearHint': 'Toggle items to keep the dock uncluttered. Full template & providers live in Settings → Plugins.',
+      'item.speed': 'Generation speed (tok/s)',
+      'item.ttft': 'TTFT latency',
+      'item.session': 'Session in/out tokens',
+      'item.cache': 'Cache hit rate',
+      'item.counts': 'Turns & steps',
+      'item.durations': 'LLM / tool wall time',
+      'item.today': 'Today total tokens',
+      'item.total': 'All-time tokens',
+      'item.tools': 'Tool calls & errors',
+      'sec.hideExtStats': 'Merge & hide dsh-statusbar-config row',
+      'sec.hideExtStatsHint': 'Turn off to show the standalone dsh-statusbar-config stats row alongside this bar.',
+      'dock.activityTip': 'Click to inspect wall-time & tool breakdown',
+
+      'card.title': 'Quota & status bar',
+      'card.description': 'Model-following quota/remaining chip, clickable Speed/Token/Tool analytics dashboards, and template status bar with extensible multi-provider adapters.',
+      'tab.display': 'Display & template',
+      'tab.providers': 'Providers & routing',
+      'tab.extensions': 'Extensions',
+      'sec.enabled': 'Enable plugin',
+      'sec.enabledHint': 'Hide the quota chip and custom status bar when disabled.',
+      'sec.chipPlacement': 'Quota chip placement',
+      'sec.chipPlacementHint': 'Place beside the model selector in the composer toolbar, in the bottom dock, or both.',
+      'place.composer': 'Composer right (recommended)',
+      'place.dock': 'Bottom dock',
+      'place.both': 'Both',
+      'place.hidden': 'Hidden',
+      'sec.displayMode': 'Quota reading mode',
+      'sec.displayModeHint': 'Toggle between used %, remaining %, or both. Severity colors always track actual usage pressure.',
+      'sec.speedMode': 'Token speed mode',
+      'sec.speedModeHint': '"Latest" shows the most recent completed reply speed; "Session avg" shows cumulative session average.',
+      'speed.latest': 'Latest',
+      'speed.average': 'Session avg',
+      'sec.statusbarEnabled': 'Show bottom status bar',
+      'sec.statusbarEnabledHint': 'Show clickable Speed, Token, and Tool pills below the composer.',
+      'sec.replaceNative': 'Replace default DSH stats bar',
+      'sec.replaceNativeHint': 'Shadow DSH default stats pills so the dock shows one clean, uncluttered bar.',
+      'sec.dockItems': 'Default dock items (when template is empty)',
+      'sec.dockItemsHint': 'Keep 3–4 items enabled for an airy dock; toggle anytime from the ⚙ button.',
+      'sec.template': 'Custom text template (${variable} syntax, empty = interactive dock)',
+      'sec.templateHint': 'Click a variable chip to insert at cursor; press Enter or blur to save.',
+      'sec.templatePlaceholder': 'Empty = interactive ZCode-style pills; or e.g. ${tps} tok/s | Cache ${cache}% | ${quota}',
+      'sec.presets': 'Presets',
+      'preset.default': 'Interactive bar (recommended)',
+      'preset.zcode': 'ZCode text bar',
+      'preset.compact': 'Compact speed + left',
+      'preset.perf': 'Classic stats',
+      'sec.refreshInterval': 'Background cache TTL',
+      'interval.60': '1 min',
+      'interval.180': '3 min',
+      'interval.300': '5 min',
+      'interval.600': '10 min',
+      'interval.900': '15 min',
+      'sec.hoverRefresh': 'Hover refresh (off by default, 1 min throttle)',
+      'sec.hoverRefreshHint': 'Off by default to prevent hover flicker; click the chip to refresh on demand while normal background polling stays active.',
+      'sec.zcodeFallback': 'Read local ZCode OAuth credentials',
+      'sec.zcodeFallbackHint': 'Read-only fallback to ~/.zcode/v2/credentials.json when no DSH key is set.',
+      'sec.localDiscovery': 'Auto-discover local CLI auth files',
+      'sec.localDiscoveryHint': 'Read-only detection of ~/.codex, ~/.claude, ~/.gemini, ~/.copilot, and ~/.workbuddy.',
+      'sec.routingMode': 'Provider routing',
+      'sec.autoFollow': 'Auto-switch with active session model',
+      'sec.autoFollowHint': 'Automatically picks the matching provider adapter whenever you switch models.',
+      'sec.pinnedAdapter': 'Pinned adapter (when auto-follow is off)',
+      'prov.test': 'Test',
+      'prov.testing': 'Testing…',
+      'prov.config': 'Configure',
+      'prov.close': 'Collapse',
+      'prov.saveKey': 'Save key',
+      'prov.clearKey': 'Clear key',
+      'prov.saveOverride': 'Save overrides',
+      'prov.apiKeyLabel': 'Credential secret (stored safely in DSH credentials store)',
+      'prov.apiKeyPlaceholder': 'Paste API key or OAuth token…',
+      'prov.baseUrlLabel': 'Custom endpoint / Base URL (empty = official default)',
+      'prov.patternsLabel': 'Extra model/provider regex patterns (comma-separated)',
+      'prov.patternsPlaceholder': 'e.g. my-glm-proxy, custom-glm-.*',
+      'prov.source': 'Detected source',
+      'prov.noSource': 'No credentials found',
+      'prov.keySaved': 'Saved securely',
+      'ext.customTitle': 'Custom relays & gateways (NewAPI / Sub2API / CPA / Custom JSON)',
+      'ext.customHint': 'Connect NewAPI, OneAPI, Sub2API, CPA (CLIProxyAPI), OpenRouter, or any JSON endpoint with zero path boilerplate for standard relays.',
+      'ext.addCustom': 'Add custom adapter',
+      'ext.remove': 'Remove',
+      'ext.dropinTitle': 'Drop-in adapter directory (advanced)',
+      'ext.dropinHint': 'Drop .mjs files default-exporting { id, name, match, resolveSource, fetch } to add or override any provider.',
+      'ext.reloadDropin': 'Reload drop-in adapters',
+      'btn.reset': 'Restore defaults',
+      'msg.saved': 'Saved and applied live',
+      'msg.resetDone': 'Restored defaults',
+      'msg.keySaved': 'Credential saved to DSH store',
+      'msg.keyCleared': 'Credential cleared',
+      'msg.reloaded': 'Drop-in adapters reloaded',
+      'tier.verified': 'Verified',
+      'tier.official': 'Official',
+      'tier.beta': 'Beta',
+      'tier.extensible': 'Extensible',
+      'tier.custom': 'Custom',
+      'tier.dropin': 'Script',
+      'tier.plugin': 'Plugin',
+      'var.tps': 'Generation speed (tok/s, follows Latest/Session avg setting), e.g. 198',
+      'var.tpsLatest': 'Latest single-step generation speed (tok/s), e.g. 198',
+      'var.tpsAvg': 'Session average generation speed (tok/s), e.g. 164',
+      'var.ttft': 'Average TTFT in seconds, e.g. 3.2',
+      'var.cache': 'Prompt cache hit percent without %, e.g. 93',
+      'var.input': 'Billed input tokens (compact), e.g. 124.5K',
+      'var.output': 'Generated output tokens (compact), e.g. 8.2K',
+      'var.turns': 'Completed turns',
+      'var.steps': 'Completed steps',
+      'var.llm': 'Cumulative LLM time, e.g. 2m10s',
+      'var.tool': 'Cumulative tool time, e.g. 42s',
+      'var.model': 'Active selected model, e.g. GLM-5.4',
+      'var.provider': 'Active provider id, e.g. zai-coding-cn',
+      'var.plan': 'Active plan title, e.g. GLM Coding Max · V3',
+      'var.quota': 'Compact quota summary for active model',
+      'var.quota5h': '5-hour window used %, e.g. 36%',
+      'var.quota7d': 'Weekly window used %, e.g. 74%',
+      'var.remain5h': '5-hour window remaining %, e.g. 64%',
+      'var.remain7d': 'Weekly window remaining %, e.g. 26%',
+      'var.balance': 'Account balance for PAYG providers, e.g. ¥48.20',
+    };
+
+    function isZhFallback() {
+      const lang = (document.documentElement?.lang || navigator.language || 'zh').toLowerCase();
+      return lang.startsWith('zh');
+    }
+
+    function createFallbackT(tProp) {
+      return (key, vars) => {
+        let str = typeof tProp === 'function' ? tProp(key, vars) : null;
+        if (!str || str === key) {
+          const dict = isZhFallback() ? zh : en;
+          str = dict[key] ?? en[key] ?? key;
+          if (vars && typeof str === 'string') {
+            str = str.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
+          }
+        }
+        return str;
+      };
+    }
+
+    function isZhLocale(t) {
+      if (typeof t === 'function') {
+        const lang = t('__lang');
+        if (lang === 'zh') return true;
+        if (lang === 'en') return false;
+      }
+      return isZhFallback();
+    }
+
+    /* =========================================================================
+     * Same-origin HTTP API client (Desktop Electron dsh-app:// & Web Browser)
+     * ======================================================================= */
+    function resolveApiUrl(subPath) {
+      const base = (typeof document !== 'undefined' && document.baseURI) ? document.baseURI : window.location.href;
+      try {
+        const u = new URL(base);
+        const dir = u.pathname.endsWith('/') ? u.pathname : u.pathname.replace(/[^/]*$/, '');
+        return new URL(`${dir}${API_BASE_REL}${subPath}`, u.origin).href;
+      } catch {
+        return `/${API_BASE_REL}${subPath}`;
+      }
+    }
+
+    async function apiRequest(subPath, opts = {}) {
+      const url = resolveApiUrl(subPath);
+      const method = opts.method || 'GET';
+      const init = {
+        method,
+        headers: { accept: 'application/json' },
+      };
+      if (opts.body !== undefined || method === 'POST') {
+        init.headers['content-type'] = 'application/json';
+        init.body = JSON.stringify(opts.body !== undefined ? opts.body : {});
+      }
+      const res = await fetch(url, init);
+      const json = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      if (!res.ok || json.ok === false) {
+        throw new Error(json.error || `HTTP ${res.status}`);
+      }
+      return json;
+    }
+
+    /* =========================================================================
+     * Formatting & Metrics Utilities
+     * ======================================================================= */
+    const noopHook = () => undefined;
+
+    const MODEL_COLORS = ['#f59e0b', '#3b82f6', '#10b981', '#06b6d4', '#8b5cf6', '#ec4899', '#ef4444'];
+    function modelColor(name) {
+      let hash = 0;
+      const s = String(name || '');
+      for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
+      return MODEL_COLORS[Math.abs(hash) % MODEL_COLORS.length];
+    }
+
+    function pad2(n) { return n < 10 ? `0${n}` : String(n); }
+
+    function formatDateTime(ts) {
+      if (!ts) return '';
+      const d = typeof ts === 'number' ? new Date(ts) : new Date(String(ts));
+      if (Number.isNaN(d.getTime())) return String(ts);
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+
+    function formatShortTime(ts) {
+      if (!ts) return '';
+      const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return '';
+      return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+
+    function formatCount(n) {
+      if (typeof n !== 'number' || !Number.isFinite(n)) return '';
+      return Math.round(n).toLocaleString();
+    }
+
+    function formatCurrencyAmount(amount, currency) {
+      const num = Number(amount);
+      if (!Number.isFinite(num)) return '';
+      const fixed = num >= 100 ? num.toFixed(1) : num.toFixed(2);
+      if (currency === 'CNY' || currency === 'RMB') return `¥${fixed}`;
+      if (currency === 'USD') return `$${fixed}`;
+      if (currency === 'EUR') return `€${fixed}`;
+      return `${fixed} ${currency || ''}`.trim();
+    }
+
+    function tierForUsedPercent(usedPct) {
+      const n = Number(usedPct);
+      if (!Number.isFinite(n)) return 'neutral';
+      if (n >= 85) return 'high';
+      if (n >= 60) return 'mid';
+      return 'low';
+    }
+
+    function tierForBalance(amount) {
+      const n = Number(amount);
+      if (!Number.isFinite(n)) return 'neutral';
+      if (n <= 1) return 'high';
+      if (n <= 10) return 'mid';
+      return 'low';
+    }
+
+    function tierForTps(tps) {
+      const n = Number(tps);
+      if (!Number.isFinite(n) || n <= 0) return 'neutral';
+      if (n >= 70) return 'low';
+      if (n >= 40) return 'mid';
+      return 'high';
+    }
+
+    function formatTokens(value, zhFlag = false) {
+      const v = Number(value) || 0;
+      if (zhFlag) {
+        if (v >= 1e8) return `${(v / 1e8).toFixed(2)}亿`;
+        if (v >= 1e4) {
+          const w = v / 1e4;
+          return w >= 100 ? `${Math.round(w)}万` : `${(Math.round(w * 10) / 10)}万`;
+        }
+        if (v >= 1e3) return `${(Math.round((v / 1e3) * 10) / 10)}K`;
+        return String(Math.round(v));
+      }
+      const scaled = (item) => (item >= 100 ? String(Math.round(item)) : String(Math.round(item * 10) / 10));
+      if (v < 1000) return String(Math.round(v));
+      if (v < 1e6) return `${scaled(v / 1000)}K`;
+      if (v < 1e9) return `${scaled(v / 1e6)}M`;
+      return `${scaled(v / 1e9)}B`;
+    }
+
+    function formatCompactDuration(ms) {
+      const v = Number(ms) || 0;
+      if (v <= 0) return '';
+      if (v < 1000) return `${Math.round(v)}ms`;
+      const sec = v / 1000;
+      if (sec < 60) return `${Math.round(sec * 10) / 10}s`;
+      const whole = Math.round(sec);
+      if (whole < 3600) {
+        const m = Math.floor(whole / 60);
+        const s = whole % 60;
+        return m >= 10 || s === 0 ? `${m}m` : `${m}m${s}s`;
+      }
+      return `${Math.floor(whole / 3600)}h${Math.floor((whole % 3600) / 60)}m`;
+    }
+
+    function formatDuration(ms) {
+      const v = Number(ms) || 0;
+      if (v <= 0) return '0s';
+      if (v < 1000) return `${Math.round(v)}ms`;
+      const seconds = v / 1000;
+      if (seconds < 60) return `${Math.round(seconds * 10) / 10}s`;
+      const whole = Math.round(seconds);
+      if (whole < 3600) return `${Math.floor(whole / 60)}m${whole % 60}s`;
+      return `${Math.floor(whole / 3600)}h${Math.floor((whole % 3600) / 60)}m`;
+    }
+
+    function formatSecondsNumber(ms) {
+      const seconds = ms / 1000;
+      if (seconds < 60) return String(Math.round(seconds * 10) / 10);
+      return String(Math.round(seconds));
+    }
+
+    function formatTps(value) {
+      const clamped = Math.max(0, Number(value) || 0);
+      return String(Math.round(clamped * 10) / 10);
+    }
+
+    function formatTpsInt(value) {
+      const clamped = Math.max(0, Number(value) || 0);
+      return clamped >= 10 ? String(Math.round(clamped)) : String(Math.round(clamped * 10) / 10);
+    }
+
+    function billedInputTokens(usage) {
+      if (!usage) return 0;
+      return (usage.uncachedInputTokens || 0) + (usage.cacheReadTokens || 0) + (usage.cacheWriteTokens || 0);
+    }
+
+    function cacheHitPercent(usage) {
+      if (!usage) return null;
+      const denom = billedInputTokens(usage);
+      if (denom <= 0) return null;
+      const pct = ((usage.cacheReadTokens || 0) / denom) * 100;
+      if (pct >= 99.95 && (usage.uncachedInputTokens || 0) + (usage.cacheWriteTokens || 0) > 0) return '99.9';
+      return String(Math.round(pct));
+    }
+
+    function deriveStatsFromNodes(nodes) {
+      const turns = new Set();
+      let steps = 0;
+      let llmMs = 0;
+      let toolMs = 0;
+      let ttftMs = 0;
+      let ttftSteps = 0;
+      let decodeMs = 0;
+      let decodeTokens = 0;
+      let latestTps = null;
+      let toolCalls = 0;
+      let toolErrors = 0;
+      for (const node of nodes || []) {
+        if (node.kind === 'tool-result') {
+          toolCalls += 1;
+          if (node.isError) toolErrors += 1;
+          if (node.callTime != null) toolMs += Math.max(0, node.time - node.callTime);
+          continue;
+        }
+        if (node.kind !== 'assistant') continue;
+        turns.add(node.turn);
+        steps += 1;
+        const timing = node.timing;
+        if (timing && timing.stepStartTime != null && timing.completedTime != null) {
+          llmMs += Math.max(0, timing.completedTime - timing.stepStartTime);
+        }
+        if (timing && timing.stepStartTime != null && timing.firstTokenTime != null) {
+          ttftMs += Math.max(0, timing.firstTokenTime - timing.stepStartTime);
+          ttftSteps += 1;
+        }
+        const outTok = typeof node.usage?.outputTokens === 'number' ? node.usage.outputTokens : null;
+        if (timing && timing.firstTokenTime != null && timing.completedTime != null && outTok != null && outTok > 0) {
+          const stepDecodeMs = Math.max(0, timing.completedTime - timing.firstTokenTime);
+          if (stepDecodeMs >= 50) {
+            const stepTps = outTok / (stepDecodeMs / 1000);
+            if (Number.isFinite(stepTps) && stepTps > 0 && stepTps < 2000) {
+              decodeMs += stepDecodeMs;
+              decodeTokens += outTok;
+              latestTps = stepTps;
+            }
+          }
+        }
+      }
+      return { turns: turns.size, steps, llmMs, toolMs, ttftMs, ttftSteps, decodeMs, decodeTokens, latestTps, toolCalls, toolErrors };
+    }
+
+    function formatCompactQuota(snapshot, mode, zhFlag) {
+      if (!snapshot) return '';
+      if (snapshot.status === 'telemetry' && snapshot.telemetry) {
+        const shortName = snapshot.shortName || snapshot.adapterName || '';
+        const tok = snapshot.telemetry.todayTokens || 0;
+        if (tok > 0) return `${shortName} ${zhFlag ? '今日' : 'Today'} ${formatTokens(tok, zhFlag)}`;
+        return `${shortName} ${zhFlag ? '已连接' : 'Connected'}`;
+      }
+      if (snapshot.status !== 'ok') return '';
+      if (snapshot.windows && snapshot.windows.length > 0) {
+        return snapshot.windows.slice(0, 2).map((w) => {
+          const lbl = zhFlag ? w.shortLabel : (w.shortLabelEn || w.shortLabel);
+          const u = Math.round(w.usedPercent);
+          const r = Math.round(w.remainingPercent);
+          if (mode === 'remaining') return zhFlag ? `${lbl}剩 ${r}%` : `${lbl} ${r}% left`;
+          if (mode === 'both') return zhFlag ? `${lbl} ${u}%/余${r}%` : `${lbl} ${u}%/${r}%`;
+          return `${lbl} ${u}%`;
+        }).join(' | ');
+      }
+      if (snapshot.balance) {
+        return formatCurrencyAmount(snapshot.balance.amount, snapshot.balance.currency);
+      }
+      return '';
+    }
+
+    function formatPlanHeadline(snapshot) {
+      if (!snapshot) return '';
+      const pl = snapshot.plan;
+      if (pl && (pl.productName || pl.version)) {
+        return [pl.productName, pl.version].filter(Boolean).join(' · ');
+      }
+      return snapshot.adapterName || '';
+    }
+
+    function renderTemplateString(template, { stats, usage, modelInfo, snapshot, displayMode, speedMode, latestTps, avgTps, zhFlag }) {
+      const values = {
+        turns: '', steps: '', llm: '', tool: '', ttft: '',
+        tps: '', tpsLatest: '', tpsAvg: '',
+        cache: '', input: '', output: '',
+        model: '', provider: '', plan: '', quota: '',
+        quota5h: '', quota7d: '', remain5h: '', remain7d: '', balance: '',
+      };
+      const effAvg = avgTps ?? (stats && stats.decodeMs > 0 ? stats.decodeTokens / (stats.decodeMs / 1000) : null);
+      const effLatest = latestTps ?? stats?.latestTps ?? null;
+      const effPrimary = speedMode === 'average' ? (effAvg ?? effLatest) : (effLatest ?? effAvg);
+      if (stats) {
+        values.turns = String(stats.turns);
+        values.steps = String(stats.steps);
+        values.llm = stats.llmMs > 0 ? formatDuration(stats.llmMs) : '';
+        values.tool = stats.toolMs > 0 ? formatDuration(stats.toolMs) : '';
+        values.ttft = stats.ttftSteps > 0 ? formatSecondsNumber(stats.ttftMs / stats.ttftSteps) : '';
+      }
+      values.tps = effPrimary != null ? formatTpsInt(effPrimary) : '';
+      values.tpsLatest = effLatest != null ? formatTpsInt(effLatest) : '';
+      values.tpsAvg = effAvg != null ? formatTpsInt(effAvg) : '';
+      if (usage) {
+        values.cache = cacheHitPercent(usage) ?? '';
+        values.input = formatTokens(billedInputTokens(usage), false);
+        values.output = formatTokens(usage.outputTokens || 0, false);
+      }
+      values.model = modelInfo?.displayName || modelInfo?.model || snapshot?.activeModel || '';
+      values.provider = modelInfo?.provider || snapshot?.activeProvider || '';
+      values.plan = formatPlanHeadline(snapshot);
+      values.quota = formatCompactQuota(snapshot, displayMode, zhFlag);
+
+      const w5 = snapshot?.windows?.find((w) => w.id === 'fiveHour') || snapshot?.windows?.[0];
+      const w7 = snapshot?.windows?.find((w) => w.id === 'weekly') || snapshot?.windows?.[1];
+      values.quota5h = w5 ? `${Math.round(w5.usedPercent)}%` : '';
+      values.quota7d = w7 ? `${Math.round(w7.usedPercent)}%` : '';
+      values.remain5h = w5 ? `${Math.round(w5.remainingPercent)}%` : '';
+      values.remain7d = w7 ? `${Math.round(w7.remainingPercent)}%` : '';
+      values.balance = snapshot?.balance ? formatCurrencyAmount(snapshot.balance.amount, snapshot.balance.currency) : '';
+
+      return template.replace(/\$\{([a-zA-Z0-9]+)\}/g, (whole, key) => (key in values ? values[key] : whole));
+    }
+
+    function shiftMonth(monthStr, delta) {
+      const [y, m] = monthStr.split('-').map(Number);
+      const d = new Date(y, m - 1 + delta, 1);
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+    }
+
+    function currentMonthStr() {
+      const d = new Date();
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+    }
+
+    /* =========================================================================
+     * Shared Reactive Client Store
+     * ======================================================================= */
+    const DEFAULT_DOCK_ITEMS = Object.freeze({
+      speed: true,
+      ttft: true,
+      session: true,
+      cache: true,
+      counts: true,
+      durations: true,
+      today: true,
+      total: false,
+      tools: true,
+    });
+
+    const DEFAULT_CLIENT_SETTINGS = Object.freeze({
+      enabled: true,
+      chipPlacement: 'composer',
+      quotaDisplayMode: 'used',
+      speedDisplayMode: 'latest',
+      statusbarEnabled: true,
+      replaceNativeStats: true,
+      hideExternalStatsConfig: true,
+      dockItems: DEFAULT_DOCK_ITEMS,
+      template: '',
+      autoFollowModel: true,
+      pinnedAdapterId: '',
+      refreshIntervalSec: 300,
+      hoverRefreshEnabled: false,
+      zcodeCredentialsFallback: true,
+      localCliAutoDiscovery: true,
+      disabledAdapters: [],
+      providerOverrides: {},
+      customAdapters: [],
+    });
+
+    const DATA_AFFECTING_KEYS = new Set([
+      'autoFollowModel',
+      'pinnedAdapterId',
+      'zcodeCredentialsFallback',
+      'localCliAutoDiscovery',
+      'disabledAdapters',
+      'providerOverrides',
+      'customAdapters',
+    ]);
+
+    function mergeClientSettings(raw) {
+      const s = raw && typeof raw === 'object' ? raw : {};
+      return {
+        ...DEFAULT_CLIENT_SETTINGS,
+        ...s,
+        dockItems: { ...DEFAULT_DOCK_ITEMS, ...(s.dockItems && typeof s.dockItems === 'object' ? s.dockItems : {}) },
+      };
+    }
+
+    function patchAffectsData(patch) {
+      if (!patch || typeof patch !== 'object') return false;
+      return Object.keys(patch).some((k) => DATA_AFFECTING_KEYS.has(k));
+    }
+
+    class ClientQuotaStore {
+      constructor() {
+        this.listeners = new Set();
+        this.state = {
+          settingsLoaded: false,
+          settings: DEFAULT_CLIENT_SETTINGS,
+          defaultModel: null,
+          adapters: [],
+          adaptersLoaded: false,
+          dropinDir: '',
+          dropinErrors: [],
+          dshProviders: [],
+          dshConfiguredProviders: [],
+          thirdPartyCatalogCount: 42,
+          snapshots: {},
+          loading: {},
+          manualPeekAdapterId: '',
+          dockSummaryByKey: {},
+        };
+        this.inflight = new Map();
+        this.activeKeys = new Map();
+        this.activeDockKeys = new Map();
+        this.pollTimer = null;
+      }
+
+      getSnapshot = () => this.state;
+
+      subscribe = (listener) => {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+      };
+
+      setState(updater) {
+        const next = typeof updater === 'function' ? updater(this.state) : { ...this.state, ...updater };
+        if (next === this.state) return;
+        this.state = next;
+        for (const fn of this.listeners) {
+          try { fn(); } catch {}
+        }
+      }
+
+      keyFor(provider, model, adapterId = '') {
+        return `${provider || ''}|${model || ''}|${adapterId || ''}`;
+      }
+
+      refetchAllActive(reason = 'poll') {
+        for (const key of this.activeKeys.keys()) {
+          const [provider, model, adapterId] = key.split('|');
+          void this.fetchQuota(provider, model, adapterId, reason);
+        }
+      }
+
+      refetchAllDockSummaries() {
+        for (const key of this.activeDockKeys.keys()) {
+          const [sessionId, cwd] = key.split('|');
+          void this.fetchDockSummary(sessionId, cwd);
+        }
+      }
+
+      start() {
+        void this.loadSettings();
+        this.pollTimer = window.setInterval(() => {
+          if (document.visibilityState === 'hidden') return;
+          if (!this.state.settings.enabled) return;
+          this.refetchAllActive('poll');
+          this.refetchAllDockSummaries();
+        }, 30_000);
+        return () => {
+          if (this.pollTimer !== null) {
+            window.clearInterval(this.pollTimer);
+            this.pollTimer = null;
+          }
+        };
+      }
+
+      async loadSettings() {
+        try {
+          const res = await apiRequest('/settings');
+          this.setState((prev) => ({
+            ...prev,
+            settingsLoaded: true,
+            settings: mergeClientSettings(res.settings),
+            defaultModel: res.defaultModel || prev.defaultModel,
+          }));
+        } catch {}
+      }
+
+      async loadAdapters() {
+        try {
+          const res = await apiRequest('/adapters');
+          this.setState((prev) => ({
+            ...prev,
+            adapters: Array.isArray(res.adapters) ? res.adapters : [],
+            adaptersLoaded: true,
+            dropinDir: res.dropinDir || '',
+            dropinErrors: Array.isArray(res.dropinErrors) ? res.dropinErrors : [],
+            dshProviders: Array.isArray(res.dshProviders) ? res.dshProviders : [],
+            dshConfiguredProviders: Array.isArray(res.dshConfiguredProviders) ? res.dshConfiguredProviders : [],
+            thirdPartyCatalogCount: Number(res.thirdPartyCatalogCount) || 42,
+            defaultModel: res.defaultModel || prev.defaultModel,
+            settings: res.settings ? mergeClientSettings(res.settings) : prev.settings,
+          }));
+          return res;
+        } catch {
+          return null;
+        }
+      }
+
+      async updateSettings(patch) {
+        const res = await apiRequest('/settings', { method: 'POST', body: { settings: patch } });
+        const nextSettings = mergeClientSettings(res.settings);
+        this.setState((prev) => ({
+          ...prev,
+          settingsLoaded: true,
+          settings: nextSettings,
+        }));
+        if (patchAffectsData(patch)) {
+          this.refetchAllActive('poll');
+        }
+        return nextSettings;
+      }
+
+      async resetSettings() {
+        const res = await apiRequest('/settings/reset', { method: 'POST', body: {} });
+        const nextSettings = mergeClientSettings(res.settings);
+        this.setState((prev) => ({
+          ...prev,
+          settingsLoaded: true,
+          settings: nextSettings,
+          manualPeekAdapterId: '',
+        }));
+        this.refetchAllActive('poll');
+        return nextSettings;
+      }
+
+      async saveCredential(ref, value, remove = false) {
+        const res = await apiRequest('/credentials', { method: 'POST', body: { ref, value, remove } });
+        void this.loadAdapters();
+        this.refetchAllActive('manual');
+        return res;
+      }
+
+      async testAdapter(adapterId, provider = '', model = '') {
+        const res = await apiRequest('/adapters/test', {
+          method: 'POST',
+          body: { adapterId, provider, model },
+        });
+        void this.loadAdapters();
+        return res;
+      }
+
+      async reloadDropins() {
+        const res = await apiRequest('/adapters/reload', { method: 'POST', body: {} });
+        this.setState((prev) => ({
+          ...prev,
+          adapters: Array.isArray(res.adapters) ? res.adapters : prev.adapters,
+          dropinDir: res.dropinDir || prev.dropinDir,
+          dropinErrors: Array.isArray(res.dropinErrors) ? res.dropinErrors : [],
+        }));
+        this.refetchAllActive('poll');
+        return res;
+      }
+
+      setManualPeekAdapter(adapterId) {
+        this.setState((prev) => ({ ...prev, manualPeekAdapterId: adapterId || '' }));
+      }
+
+      registerActiveKey(key) {
+        this.activeKeys.set(key, (this.activeKeys.get(key) || 0) + 1);
+        return () => {
+          const next = (this.activeKeys.get(key) || 1) - 1;
+          if (next <= 0) this.activeKeys.delete(key);
+          else this.activeKeys.set(key, next);
+        };
+      }
+
+      registerDockKey(sessionId, cwd) {
+        const key = `${sessionId || ''}|${cwd || ''}`;
+        this.activeDockKeys.set(key, (this.activeDockKeys.get(key) || 0) + 1);
+        return () => {
+          const next = (this.activeDockKeys.get(key) || 1) - 1;
+          if (next <= 0) this.activeDockKeys.delete(key);
+          else this.activeDockKeys.set(key, next);
+        };
+      }
+
+      async fetchDockSummary(sessionId = '', cwd = '', { fresh = false } = {}) {
+        const key = `${sessionId || ''}|${cwd || ''}`;
+        const qs = new URLSearchParams();
+        if (sessionId) qs.set('sessionId', sessionId);
+        if (cwd) qs.set('cwd', cwd);
+        if (fresh) qs.set('fresh', '1');
+        try {
+          const res = await apiRequest(`/dock-summary?${qs.toString()}`);
+          this.setState((prev) => ({
+            ...prev,
+            dockSummaryByKey: { ...prev.dockSummaryByKey, [key]: res },
+          }));
+          return res;
+        } catch {
+          return null;
+        }
+      }
+
+      async fetchAnalytics({ scope = 'all', range = 'month', sessionId = '', cwd = '', month = '', models = [] } = {}) {
+        const qs = new URLSearchParams();
+        qs.set('scope', scope);
+        qs.set('range', range);
+        if (sessionId) qs.set('sessionId', sessionId);
+        if (cwd) qs.set('cwd', cwd);
+        if (month) qs.set('month', month);
+        if (models.length) qs.set('models', models.join(','));
+        return apiRequest(`/analytics?${qs.toString()}`);
+      }
+
+      async fetchQuota(provider, model, adapterId = '', reason = 'poll') {
+        const key = this.keyFor(provider, model, adapterId);
+        if (this.inflight.has(key) && reason !== 'manual') {
+          return this.inflight.get(key);
+        }
+        // Only show visible loading spinner on explicit manual click or initial empty load;
+        // silent background polls & optional hover refreshes update in-place with zero flicker.
+        const showLoading = reason === 'manual' || !this.state.snapshots[key];
+        if (showLoading) {
+          this.setState((prev) => ({
+            ...prev,
+            loading: { ...prev.loading, [key]: true },
+          }));
+        }
+
+        const qs = new URLSearchParams();
+        if (provider) qs.set('provider', provider);
+        if (model) qs.set('model', model);
+        if (adapterId) qs.set('adapter', adapterId);
+        qs.set('reason', reason);
+
+        const task = apiRequest(`/quota?${qs.toString()}`)
+          .then((res) => {
+            this.setState((prev) => ({
+              ...prev,
+              settingsLoaded: true,
+              settings: res.settings ? mergeClientSettings(res.settings) : prev.settings,
+              defaultModel: res.defaultModel || prev.defaultModel,
+              snapshots: { ...prev.snapshots, [key]: res.snapshot },
+              loading: { ...prev.loading, [key]: false },
+            }));
+            return res.snapshot;
+          })
+          .catch((err) => {
+            this.setState((prev) => ({
+              ...prev,
+              loading: { ...prev.loading, [key]: false },
+              snapshots: prev.snapshots[key]
+                ? prev.snapshots
+                : {
+                    ...prev.snapshots,
+                    [key]: {
+                      adapterId: adapterId || 'error',
+                      adapterName: provider || model || 'Quota',
+                      shortName: provider || model || 'Quota',
+                      status: 'network_error',
+                      statusMessage: err?.message || 'Request failed',
+                      windows: [],
+                      fetchedAt: Date.now(),
+                      activeProvider: provider,
+                      activeModel: model,
+                    },
+                  },
+            }));
+            return null;
+          })
+          .finally(() => {
+            if (this.inflight.get(key) === task) this.inflight.delete(key);
+          });
+
+        this.inflight.set(key, task);
+        return task;
+      }
+    }
+
+    /* =========================================================================
+     * Active Session Model Hook
+     * ======================================================================= */
+    function useActiveModel({ sessionId, useProjection = noopHook, modelDirectories, defaultModel }) {
+      const projected = useProjection('modelSelection');
+      const [dirSnap, setDirSnap] = React.useState(null);
+
+      React.useEffect(() => {
+        if (!sessionId || !modelDirectories || typeof modelDirectories.directoryFor !== 'function') {
+          setDirSnap(null);
+          return;
+        }
+        let dir = null;
+        try { dir = modelDirectories.directoryFor(sessionId); } catch { dir = null; }
+        if (!dir || !dir.store) {
+          setDirSnap(null);
+          return;
+        }
+        const read = () => {
+          try { setDirSnap(dir.store.getSnapshot()); } catch {}
+        };
+        read();
+        if (typeof dir.store.subscribe === 'function') {
+          return dir.store.subscribe(read);
+        }
+      }, [sessionId, modelDirectories]);
+
+      return React.useMemo(() => {
+        const chosen = projected?.next || dirSnap?.pending || dirSnap?.current || projected?.lastUsed || defaultModel || null;
+        const provider = chosen?.provider ? String(chosen.provider) : '';
+        const model = chosen?.model ? String(chosen.model) : '';
+        let displayName = model;
+        let providerName = provider;
+        if (dirSnap && Array.isArray(dirSnap.groups)) {
+          const grp = dirSnap.groups.find((g) => g.id === provider);
+          if (grp) {
+            providerName = grp.name || provider;
+            const mod = Array.isArray(grp.models) ? grp.models.find((m) => m.id === model) : null;
+            if (mod && mod.name) displayName = mod.name;
+          }
+        }
+        return { provider, model, displayName: displayName || model, providerName: providerName || provider };
+      }, [projected, dirSnap, defaultModel]);
+    }
+
+    /* =========================================================================
+     * Shared Portal Positioning Hook
+     * ======================================================================= */
+    function useFloatingPosition(anchorEl, panelRef, desiredWidth, deps) {
+      const [pos, setPos] = React.useState(null);
+      React.useLayoutEffect(() => {
+        if (!anchorEl) return;
+        const updatePos = () => {
+          const rect = anchorEl.getBoundingClientRect();
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const width = Math.min(desiredWidth, vw - 24);
+          const height = panelRef.current ? panelRef.current.offsetHeight : 320;
+          let left = rect.left + rect.width / 2 - width / 2;
+          left = Math.max(12, Math.min(vw - width - 12, left));
+          let top = rect.top - height - 10;
+          if (top < 12) top = Math.min(vh - height - 12, rect.bottom + 10);
+          setPos({ left: Math.round(left), top: Math.round(Math.max(12, top)), width: Math.round(width) });
+        };
+        updatePos();
+        let ro = null;
+        if (typeof ResizeObserver !== 'undefined' && panelRef.current) {
+          ro = new ResizeObserver(updatePos);
+          ro.observe(panelRef.current);
+        }
+        window.addEventListener('resize', updatePos);
+        window.addEventListener('scroll', updatePos, true);
+        return () => {
+          if (ro) ro.disconnect();
+          window.removeEventListener('resize', updatePos);
+          window.removeEventListener('scroll', updatePos, true);
+        };
+      }, [anchorEl, panelRef, desiredWidth, ...deps]);
+      return pos;
+    }
+
+    /* =========================================================================
+     * 1. Quota Portal Popover
+     * ======================================================================= */
+    function QuotaPopover({
+      anchorEl,
+      panelRef,
+      pinned,
+      snapshot,
+      loading,
+      modelInfo,
+      store,
+      state,
+      t,
+      onMouseEnter,
+      onMouseLeave,
+      onInteractLock,
+      onClose,
+      onRefresh,
+    }) {
+      const zhFlag = isZhLocale(t);
+
+      React.useEffect(() => {
+        if (!state.adaptersLoaded) void store.loadAdapters();
+      }, [state.adaptersLoaded, store]);
+
+      React.useEffect(() => {
+        if (pinned && panelRef.current && typeof panelRef.current.focus === 'function') {
+          panelRef.current.focus({ preventScroll: true });
+        }
+      }, [pinned, panelRef]);
+
+      const pos = useFloatingPosition(anchorEl, panelRef, 440, [
+        snapshot,
+        state.settings.quotaDisplayMode,
+        state.adapters.length,
+      ]);
+
+      React.useEffect(() => {
+        const onKey = (e) => {
+          if (e.key === 'Escape') {
+            onClose();
+            if (anchorEl && typeof anchorEl.focus === 'function') anchorEl.focus();
+          }
+        };
+        const onPointerDown = (e) => {
+          const target = e.target;
+          if (anchorEl && anchorEl.contains(target)) return;
+          if (panelRef.current && panelRef.current.contains(target)) return;
+          onClose();
+        };
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('pointerdown', onPointerDown, true);
+        return () => {
+          document.removeEventListener('keydown', onKey);
+          document.removeEventListener('pointerdown', onPointerDown, true);
+        };
+      }, [anchorEl, panelRef, onClose]);
+
+      if (!anchorEl || typeof document === 'undefined' || !document.body) return null;
+
+      const mode = state.settings.quotaDisplayMode || 'used';
+      const isPeekingOther = Boolean(state.manualPeekAdapterId);
+      const isBalance = snapshot?.kind === 'balance' && Boolean(snapshot?.balance);
+      const isTelemetry = snapshot?.status === 'telemetry' && Boolean(snapshot?.telemetry);
+      const pl = snapshot?.plan;
+      const headParts = [isTelemetry ? t('pop.telemetryTitle') : (isBalance ? t('pop.balanceTitle') : t('pop.planTitle'))];
+      if (pl && (pl.productName || pl.version)) {
+        if (pl.productName) headParts.push(pl.productName);
+        if (pl.version) headParts.push(pl.version);
+      } else if (snapshot?.adapterName) {
+        headParts.push(snapshot.adapterName);
+      }
+      if (pl?.renewAt) headParts.push(`${t('pop.renewsAt')} ${pl.renewAt}`);
+      else if (pl?.validEnd) headParts.push(`${t('pop.validUntil')} ${pl.validEnd}`);
+      const headline = headParts.join(' · ');
+
+      const activeModelLabel = modelInfo?.displayName || snapshot?.activeModel || '';
+      const coverageBase = zhFlag ? (snapshot?.coverage || snapshot?.adapterName || '') : (snapshot?.coverageEn || snapshot?.coverage || snapshot?.adapterName || '');
+      const statusMsg = zhFlag ? (snapshot?.statusMessage || '') : (snapshot?.statusMessageEn || snapshot?.statusMessage || '');
+      const footerNote = zhFlag
+        ? (snapshot?.note || t('pop.defaultNote'))
+        : (snapshot?.noteEn || snapshot?.note || t('pop.defaultNote'));
+
+      const pinnedAdapterObj = !state.settings.autoFollowModel && state.settings.pinnedAdapterId
+        ? state.adapters.find((a) => a.id === state.settings.pinnedAdapterId)
+        : null;
+      const defaultSelectLabel = !state.settings.autoFollowModel && state.settings.pinnedAdapterId
+        ? `${t('pop.pinnedPrefix')}: ${pinnedAdapterObj?.name || state.settings.pinnedAdapterId}`
+        : `${t('pop.autoFollow')}${activeModelLabel ? ` (${activeModelLabel})` : ''}`;
+
+      const style = pos
+        ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, visibility: 'visible' }
+        : { left: '-9999px', top: '-9999px', width: '420px', visibility: 'hidden' };
+
+      return ReactDOM.createPortal(
+        h('div', {
+          ref: panelRef,
+          tabIndex: -1,
+          className: 'dqs-popover',
+          role: 'dialog',
+          'aria-label': headline,
+          style,
+          onMouseEnter,
+          onMouseLeave,
+        },
+          h('div', { className: 'dqs-pop-head' },
+            h('div', { className: 'dqs-pop-title' }, headline),
+            h('div', { className: 'dqs-pop-head-right' },
+              isPeekingOther ? h('span', { className: 'dqs-pop-source dqs-pop-preview-tag' }, t('pop.previewBadge')) : null,
+              snapshot?.source && snapshot.source !== 'none'
+                ? h('span', { className: 'dqs-pop-source' }, snapshot.source)
+                : null,
+              pinned
+                ? h('button', {
+                    type: 'button',
+                    className: 'dqs-pop-close',
+                    'aria-label': t('pop.close'),
+                    title: t('pop.close'),
+                    onClick: () => {
+                      onClose();
+                      if (anchorEl && typeof anchorEl.focus === 'function') anchorEl.focus();
+                    },
+                  }, '×')
+                : null,
+            ),
+          ),
+
+          snapshot?.status === 'ok' && Array.isArray(snapshot.windows) && snapshot.windows.length > 0
+            ? h('div', { className: 'dqs-pop-grid' },
+                snapshot.windows.map((w) => {
+                  const label = zhFlag ? w.label : (w.labelEn || w.label);
+                  const tier = tierForUsedPercent(w.usedPercent);
+                  const resetStr = w.resetsAt ? formatDateTime(w.resetsAt) : '';
+                  const primaryText = mode === 'remaining'
+                    ? `${t('pop.remaining')} ${w.remainingPercent}%`
+                    : `${t('pop.used')} ${w.usedPercent}%`;
+                  const secondaryText = mode === 'remaining'
+                    ? `${t('pop.used')} ${w.usedPercent}%`
+                    : `${t('pop.remainShort')} ${w.remainingPercent}%`;
+                  const countDetail = w.used != null && w.total != null
+                    ? (mode === 'remaining' && w.remaining != null
+                        ? `${formatCount(w.remaining)} / ${formatCount(w.total)}`
+                        : `${formatCount(w.used)} / ${formatCount(w.total)}`)
+                    : '';
+
+                  return h(Fragment, { key: w.id },
+                    h('div', { className: 'dqs-pop-label' }, label),
+                    h('div', { className: 'dqs-pop-val' },
+                      h('div', { className: 'dqs-pop-val-line' },
+                        h('span', { className: `dqs-tier-${tier} dqs-strong` }, primaryText),
+                        h('span', { className: 'dqs-muted' }, ` (${secondaryText})`),
+                        resetStr ? h('span', { className: 'dqs-muted' }, ` · ${w.expires ? t('pop.expires') : t('pop.reset')} ${resetStr}`) : null,
+                      ),
+                      h('div', { className: 'dqs-pop-bar-row' },
+                        h('div', { className: 'dqs-bar-track' },
+                          h('div', {
+                            className: `dqs-bar-fill dqs-bg-${tier}`,
+                            style: { width: `${Math.max(0, Math.min(100, mode === 'remaining' ? w.remainingPercent : w.usedPercent))}%` },
+                          }),
+                        ),
+                        countDetail ? h('span', { className: 'dqs-pop-counts' }, countDetail) : null,
+                      ),
+                    ),
+                  );
+                }),
+                snapshot.tools && snapshot.tools.total != null
+                  ? h(Fragment, { key: '__tools' },
+                      h('div', { className: 'dqs-pop-label' }, t('pop.tools')),
+                      h('div', { className: 'dqs-pop-val' },
+                        `${formatCount(snapshot.tools.used ?? 0)} / ${formatCount(snapshot.tools.total)}`,
+                        snapshot.tools.resetsAt ? ` · ${t('pop.reset')} ${formatDateTime(snapshot.tools.resetsAt)}` : '',
+                      ),
+                    )
+                  : null,
+                // Render Coverage here only when balance section won't render its own shared Coverage row
+                !isBalance
+                  ? h(Fragment, { key: '__coverage' },
+                      h('div', { className: 'dqs-pop-label' }, t('pop.coverage')),
+                      h('div', { className: 'dqs-pop-val' },
+                        coverageBase || (zhFlag ? '套餐内全部模型' : 'All models in plan'),
+                        activeModelLabel && !isPeekingOther
+                          ? h('span', null,
+                              zhFlag ? '（当前 ' : ' (active ',
+                              h('strong', { className: 'dqs-model-strong' }, activeModelLabel),
+                              zhFlag ? '）' : ')',
+                            )
+                          : null,
+                      ),
+                    )
+                  : null,
+              )
+            : null,
+
+          snapshot?.status === 'ok' && isBalance
+            ? h('div', { className: 'dqs-pop-grid' },
+                h('div', { className: 'dqs-pop-label' }, t('pop.balance')),
+                h('div', { className: 'dqs-pop-val' },
+                  h('span', { className: `dqs-tier-${tierForBalance(snapshot.balance.amount)} dqs-strong` },
+                    formatCurrencyAmount(snapshot.balance.amount, snapshot.balance.currency),
+                  ),
+                  Array.isArray(snapshot.balance.parts) && snapshot.balance.parts.length > 0
+                    ? h('span', { className: 'dqs-muted' },
+                        ` (${snapshot.balance.parts.map((p) => `${zhFlag ? p.label : (p.labelEn || p.label)} ${formatCurrencyAmount(p.amount, snapshot.balance.currency)}`).join(' · ')})`,
+                      )
+                    : null,
+                ),
+                h('div', { className: 'dqs-pop-label' }, t('pop.coverage')),
+                h('div', { className: 'dqs-pop-val' },
+                  coverageBase,
+                  activeModelLabel && !isPeekingOther
+                    ? h('span', null,
+                        zhFlag ? '（当前 ' : ' (active ',
+                        h('strong', { className: 'dqs-model-strong' }, activeModelLabel),
+                        zhFlag ? '）' : ')',
+                      )
+                    : null,
+                ),
+              )
+            : null,
+
+          isTelemetry
+            ? h('div', { className: 'dqs-pop-grid' },
+                h('div', { className: 'dqs-pop-label' }, t('pop.protocol')),
+                h('div', { className: 'dqs-pop-val' },
+                  h('span', { className: 'dqs-strong' }, snapshot.telemetry.protocolLabel || snapshot.telemetry.protocol),
+                  snapshot.telemetry.baseHost ? h('span', { className: 'dqs-muted' }, ` · ${snapshot.telemetry.baseHost}`) : null,
+                ),
+                h('div', { className: 'dqs-pop-label' }, t('pop.todayUsage')),
+                h('div', { className: 'dqs-pop-val' },
+                  h('span', { className: 'dqs-strong' }, formatTokens(snapshot.telemetry.todayTokens || 0, zhFlag)),
+                  h('span', { className: 'dqs-muted' }, ` · ${snapshot.telemetry.todayRequests || 0}${t('dock.reqsSuffix')}`),
+                  snapshot.telemetry.cacheHitPercent != null
+                    ? h('span', { className: 'dqs-tier-low' }, ` · ${t('dock.cachePrefix')} ${snapshot.telemetry.cacheHitPercent}%`)
+                    : null,
+                ),
+                snapshot.telemetry.avgTps != null || snapshot.telemetry.avgTtftMs != null
+                  ? h(Fragment, null,
+                      h('div', { className: 'dqs-pop-label' }, t('pop.speed')),
+                      h('div', { className: 'dqs-pop-val' },
+                        snapshot.telemetry.avgTps != null
+                          ? h('span', { className: `dqs-tier-${tierForTps(snapshot.telemetry.avgTps)} dqs-strong` }, `${snapshot.telemetry.avgTps} tok/s`)
+                          : null,
+                        snapshot.telemetry.avgTps != null && snapshot.telemetry.avgTtftMs != null
+                          ? h('span', { className: 'dqs-muted' }, ' · ')
+                          : null,
+                        snapshot.telemetry.avgTtftMs != null
+                          ? h('span', { className: 'dqs-muted' }, `${t('dock.ttftPrefix')} ${formatDuration(snapshot.telemetry.avgTtftMs)}`)
+                          : null,
+                      ),
+                    )
+                  : null,
+                h('div', { className: 'dqs-pop-label' }, t('pop.coverage')),
+                h('div', { className: 'dqs-pop-val' },
+                  coverageBase,
+                  activeModelLabel && !isPeekingOther
+                    ? h('span', null,
+                        zhFlag ? '（当前 ' : ' (active ',
+                        h('strong', { className: 'dqs-model-strong' }, activeModelLabel),
+                        zhFlag ? '）' : ')',
+                      )
+                    : null,
+                ),
+              )
+            : null,
+
+          snapshot && snapshot.status !== 'ok' && !isTelemetry
+            ? h('div', { className: 'dqs-pop-notice', 'data-status': snapshot.status },
+                h('div', { className: 'dqs-pop-notice-text' }, statusMsg || t('pop.settingsHint')),
+                activeModelLabel
+                  ? h('div', { className: 'dqs-pop-notice-sub' },
+                      `${t('pop.currentModel')}: ${activeModelLabel}${modelInfo?.provider ? ` (${modelInfo.provider})` : ''}`,
+                    )
+                  : null,
+              )
+            : null,
+
+          h('div', { className: 'dqs-pop-controls' },
+            h('div', { className: 'dqs-seg', role: 'group', 'aria-label': t('sec.displayMode') },
+              [
+                ['used', t('pop.modeUsed')],
+                ['remaining', t('pop.modeRemaining')],
+                ['both', t('pop.modeBoth')],
+              ].map(([val, label]) =>
+                h('button', {
+                  key: val,
+                  type: 'button',
+                  className: 'dqs-seg-btn',
+                  'aria-pressed': mode === val ? 'true' : 'false',
+                  'data-active': mode === val ? 'true' : 'false',
+                  onClick: () => { void store.updateSettings({ quotaDisplayMode: val }); },
+                }, label),
+              ),
+            ),
+            h('select', {
+              className: 'dqs-pop-select',
+              value: state.manualPeekAdapterId,
+              'aria-label': t('sec.routingMode'),
+              title: t('sec.routingMode'),
+              onFocus: () => onInteractLock(true),
+              onMouseDown: () => onInteractLock(true),
+              onBlur: () => onInteractLock(false),
+              onChange: (e) => {
+                const id = e.currentTarget.value;
+                onInteractLock(false);
+                store.setManualPeekAdapter(id);
+                void store.fetchQuota(modelInfo.provider, modelInfo.model, id, 'poll');
+              },
+            },
+              h('option', { value: '' }, defaultSelectLabel),
+              state.adapters.map((a) =>
+                h('option', { key: a.id, value: a.id }, `${a.name}${a.hasCredential ? ' ●' : ''}`),
+              ),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'dqs-pop-refresh',
+              disabled: loading,
+              onClick: onRefresh,
+            }, loading ? t('pop.refreshing') : `↻ ${t('pop.refresh')}`),
+          ),
+
+          h('div', { className: 'dqs-pop-footer' },
+            snapshot?.fetchedAt
+              ? h('div', { className: 'dqs-pop-updated' },
+                  `${t('pop.updatedAt')} ${formatDateTime(snapshot.fetchedAt)}`,
+                  snapshot.stale ? h('span', { className: 'dqs-tier-mid' }, t('pop.stale')) : null,
+                )
+              : null,
+            h('div', { className: 'dqs-pop-note' }, footerNote),
+          ),
+        ),
+        document.body,
+      );
+    }
+
+    /* =========================================================================
+     * 2. Quota Chip
+     * ======================================================================= */
+    function QuotaChip({ store, modelDirectories, sessionId, useProjection, t: tProp, placement }) {
+      const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+      const t = React.useMemo(() => createFallbackT(tProp), [tProp]);
+      const zhFlag = isZhLocale(t);
+      const modelInfo = useActiveModel({
+        sessionId,
+        useProjection,
+        modelDirectories,
+        defaultModel: state.defaultModel,
+      });
+
+      const settings = state.settings;
+      const shouldShow = settings.enabled && (
+        settings.chipPlacement === placement || settings.chipPlacement === 'both'
+      );
+
+      const effectiveAdapterId = state.manualPeekAdapterId || (!settings.autoFollowModel ? settings.pinnedAdapterId : '');
+      const key = store.keyFor(modelInfo.provider, modelInfo.model, effectiveAdapterId);
+      const snapshot = state.snapshots[key] || null;
+      const loading = Boolean(state.loading[key]);
+
+      React.useEffect(() => {
+        if (!shouldShow) return;
+        const unregister = store.registerActiveKey(key);
+        void store.fetchQuota(modelInfo.provider, modelInfo.model, effectiveAdapterId, 'poll');
+        return unregister;
+      }, [shouldShow, key, modelInfo.provider, modelInfo.model, effectiveAdapterId, store]);
+
+      const chipRef = React.useRef(null);
+      const panelRef = React.useRef(null);
+      const closeTimerRef = React.useRef(null);
+      const interactLockRef = React.useRef(false);
+      const [open, setOpen] = React.useState(false);
+      const [pinned, setPinned] = React.useState(false);
+
+      const clearCloseTimer = React.useCallback(() => {
+        if (closeTimerRef.current !== null) {
+          window.clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = null;
+        }
+      }, []);
+
+      React.useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
+      React.useEffect(() => {
+        if (!shouldShow) {
+          clearCloseTimer();
+          interactLockRef.current = false;
+          setPinned(false);
+          setOpen(false);
+        }
+      }, [shouldShow, clearCloseTimer]);
+
+      const closePopover = React.useCallback(() => {
+        clearCloseTimer();
+        interactLockRef.current = false;
+        setPinned(false);
+        setOpen(false);
+      }, [clearCloseTimer]);
+
+      const scheduleHoverClose = React.useCallback(() => {
+        clearCloseTimer();
+        closeTimerRef.current = window.setTimeout(() => {
+          if (pinned || interactLockRef.current) return;
+          setOpen(false);
+        }, 200);
+      }, [clearCloseTimer, pinned]);
+
+      const handleEnter = React.useCallback(() => {
+        clearCloseTimer();
+        setOpen(true);
+        if (settings.hoverRefreshEnabled) {
+          void store.fetchQuota(modelInfo.provider, modelInfo.model, effectiveAdapterId, 'hover');
+        }
+      }, [clearCloseTimer, settings.hoverRefreshEnabled, store, modelInfo.provider, modelInfo.model, effectiveAdapterId]);
+
+      const handleClick = React.useCallback((e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        clearCloseTimer();
+        setOpen(true);
+        setPinned(true);
+        void store.fetchQuota(modelInfo.provider, modelInfo.model, effectiveAdapterId, 'manual');
+      }, [clearCloseTimer, store, modelInfo.provider, modelInfo.model, effectiveAdapterId]);
+
+      if (!shouldShow) return null;
+
+      const mode = settings.quotaDisplayMode || 'used';
+      let bodyNode;
+      let ariaSummary = '';
+      if (!snapshot && loading) {
+        ariaSummary = t('chip.loading');
+        bodyNode = h('span', { className: 'dqs-chip-muted' }, ariaSummary);
+      } else if (snapshot && snapshot.status === 'ok' && snapshot.kind === 'balance' && snapshot.balance) {
+        const tier = tierForBalance(snapshot.balance.amount);
+        const shortName = snapshot.shortName || snapshot.adapterName || 'Quota';
+        ariaSummary = `${shortName} ${formatCurrencyAmount(snapshot.balance.amount, snapshot.balance.currency)}`;
+        bodyNode = h('span', { className: `dqs-tier-${tier}` }, ariaSummary);
+      } else if (snapshot && snapshot.status === 'ok' && Array.isArray(snapshot.windows) && snapshot.windows.length > 0) {
+        const partsText = [];
+        bodyNode = snapshot.windows.slice(0, 2).map((w, idx) => {
+          const lbl = zhFlag ? w.shortLabel : (w.shortLabelEn || w.shortLabel);
+          const tier = tierForUsedPercent(w.usedPercent);
+          const u = Math.round(w.usedPercent);
+          const r = Math.round(w.remainingPercent);
+          const text = mode === 'remaining'
+            ? (zhFlag ? `${lbl}剩 ${r}%` : `${lbl} ${r}% left`)
+            : mode === 'both'
+              ? (zhFlag ? `${lbl} ${u}%·余${r}%` : `${lbl} ${u}%/${r}%`)
+              : `${lbl} ${u}%`;
+          partsText.push(text);
+          return h(Fragment, { key: w.id },
+            idx > 0 ? h('span', { className: 'dqs-chip-sep', 'aria-hidden': 'true' }, '|') : null,
+            h('span', { className: `dqs-tier-${tier}` }, text),
+          );
+        });
+        ariaSummary = partsText.join(' | ');
+      } else if (snapshot && snapshot.status === 'ok' && snapshot.balance) {
+        const tier = tierForBalance(snapshot.balance.amount);
+        const shortName = snapshot.shortName || snapshot.adapterName || 'Quota';
+        ariaSummary = `${shortName} ${formatCurrencyAmount(snapshot.balance.amount, snapshot.balance.currency)}`;
+        bodyNode = h('span', { className: `dqs-tier-${tier}` }, ariaSummary);
+      } else if (snapshot && snapshot.status === 'telemetry' && snapshot.telemetry) {
+        const shortName = snapshot.shortName || snapshot.adapterName || 'Model';
+        const todayTok = snapshot.telemetry.todayTokens || 0;
+        ariaSummary = todayTok > 0
+          ? `${shortName} · ${t('dock.todayTag')} ${formatTokens(todayTok, zhFlag)}`
+          : `${shortName} · ${t('chip.connected')}`;
+        bodyNode = h('span', { className: 'dqs-tier-low' }, ariaSummary);
+      } else if (snapshot) {
+        const shortName = snapshot.shortName || snapshot.adapterName || 'Quota';
+        const statusTag = snapshot.status === 'auth_failed'
+          ? t('chip.authFailed')
+          : snapshot.status === 'stub' || snapshot.status === 'unsupported'
+            ? t('chip.stub')
+            : snapshot.status === 'unconfigured'
+              ? t('chip.unconfigured')
+              : t('chip.error');
+        ariaSummary = `${shortName} · ${statusTag}`;
+        bodyNode = h('span', { className: 'dqs-chip-muted' }, ariaSummary);
+      } else {
+        ariaSummary = t('chip.loading');
+        bodyNode = h('span', { className: 'dqs-chip-muted' }, ariaSummary);
+      }
+
+      return h(Fragment, null,
+        h('button', {
+          ref: chipRef,
+          type: 'button',
+          className: `dqs-chip dqs-chip-${placement}`,
+          'data-loading': loading ? 'true' : 'false',
+          'aria-expanded': open ? 'true' : 'false',
+          'aria-haspopup': 'dialog',
+          'aria-label': `${t('chip.ariaPrefix')}${ariaSummary}`,
+          onMouseEnter: handleEnter,
+          onMouseLeave: scheduleHoverClose,
+          onClick: handleClick,
+        },
+          bodyNode,
+          loading ? h('span', { className: 'dqs-spin', 'aria-hidden': 'true' }) : null,
+        ),
+        open
+          ? h(QuotaPopover, {
+              anchorEl: chipRef.current,
+              panelRef,
+              pinned,
+              snapshot,
+              loading,
+              modelInfo,
+              store,
+              state,
+              t,
+              onMouseEnter: clearCloseTimer,
+              onMouseLeave: scheduleHoverClose,
+              onInteractLock: (locked) => {
+                interactLockRef.current = locked;
+                if (locked) clearCloseTimer();
+              },
+              onClose: closePopover,
+              onRefresh: () => { void store.fetchQuota(modelInfo.provider, modelInfo.model, effectiveAdapterId, 'manual'); },
+            })
+          : null,
+      );
+    }
+
+    /* =========================================================================
+     * 3. ZCode-Style Clickable Analytics Dashboard Popover (Speed / Tokens / Tools)
+     * ======================================================================= */
+    function AnalyticsPopover({ anchorEl, initialView, initialScope, initialRange, sessionId, cwd, store, t, onClose }) {
+      const panelRef = React.useRef(null);
+      const zhFlag = isZhLocale(t);
+
+      const [view, setView] = React.useState(initialView || 'speed');
+      const [scope, setScope] = React.useState(initialScope || 'all');
+      const [range, setRange] = React.useState(initialRange || 'month');
+      const [month, setMonth] = React.useState(currentMonthStr);
+      const [speedChartMode, setSpeedChartMode] = React.useState('calendar'); // 'calendar' | 'trend'
+      const [excludedModels, setExcludedModels] = React.useState(() => new Set());
+      const [data, setData] = React.useState(null);
+      const [loading, setLoading] = React.useState(true);
+
+      React.useEffect(() => {
+        setView(initialView || 'speed');
+        if (initialScope) setScope(initialScope);
+        if (initialRange) setRange(initialRange);
+      }, [initialView, initialScope, initialRange]);
+
+      // Reset model exclusions whenever scope/range/month/session changes so stale model filters never desync pills
+      React.useEffect(() => {
+        setExcludedModels(new Set());
+      }, [scope, range, month, sessionId]);
+
+      const selectedModelList = React.useMemo(() => {
+        if (!data || !Array.isArray(data.availableModels) || excludedModels.size === 0) return [];
+        const kept = data.availableModels.map((m) => m.model).filter((m) => !excludedModels.has(m));
+        return kept.length === data.availableModels.length ? [] : kept;
+      }, [data?.availableModels, excludedModels]);
+
+      const selectedModelsKey = selectedModelList.join(',');
+
+      React.useEffect(() => {
+        let cancelled = false;
+        setLoading(true);
+        void store.fetchAnalytics({
+          scope,
+          range,
+          sessionId,
+          cwd,
+          month,
+          models: selectedModelsKey ? selectedModelsKey.split(',') : [],
+        }).then((res) => {
+          if (!cancelled) {
+            setData(res);
+            setLoading(false);
+          }
+        }).catch(() => {
+          if (!cancelled) setLoading(false);
+        });
+        return () => { cancelled = true; };
+      }, [store, scope, range, sessionId, cwd, month, selectedModelsKey]);
+
+      React.useEffect(() => {
+        if (panelRef.current && typeof panelRef.current.focus === 'function') {
+          panelRef.current.focus({ preventScroll: true });
+        }
+      }, []);
+
+      const pos = useFloatingPosition(anchorEl, panelRef, 760, [view, scope, range, month, speedChartMode, data]);
+
+      React.useEffect(() => {
+        const onKey = (e) => {
+          if (e.key === 'Escape') {
+            onClose();
+            if (anchorEl && typeof anchorEl.focus === 'function') anchorEl.focus();
+          }
+        };
+        const onPointerDown = (e) => {
+          const target = e.target;
+          if (anchorEl && anchorEl.contains(target)) return;
+          if (panelRef.current && panelRef.current.contains(target)) return;
+          onClose();
+        };
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('pointerdown', onPointerDown, true);
+        return () => {
+          document.removeEventListener('keydown', onKey);
+          document.removeEventListener('pointerdown', onPointerDown, true);
+        };
+      }, [anchorEl, onClose]);
+
+      if (!anchorEl || typeof document === 'undefined' || !document.body) return null;
+
+      const style = pos
+        ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, visibility: 'visible' }
+        : { left: '-9999px', top: '-9999px', width: '740px', visibility: 'hidden' };
+
+      const summary = data?.summary || {};
+      const modelsBreakdown = data?.modelsBreakdown || [];
+      const availableModels = data?.availableModels || [];
+      const activeCount = availableModels.filter((m) => !excludedModels.has(m.model)).length;
+
+      const toggleModel = (modelName) => {
+        setExcludedModels((prev) => {
+          const next = new Set(prev);
+          if (next.has(modelName)) {
+            next.delete(modelName);
+          } else {
+            const remainingActive = availableModels.filter((m) => m.model !== modelName && !next.has(m.model)).length;
+            if (remainingActive >= 1) next.add(modelName);
+          }
+          return next;
+        });
+      };
+
+      // Build calendar grid for `month` (YYYY-MM)
+      const renderSpeedCalendar = () => {
+        const [y, m] = month.split('-').map(Number);
+        const firstDow = new Date(y, m - 1, 1).getDay();
+        const daysInMonth = new Date(y, m, 0).getDate();
+        const dayMap = new Map();
+        for (const d of data?.calendarDays || []) dayMap.set(d.dayNum, d);
+
+        const weekdays = zhFlag
+          ? ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+          : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const cells = [];
+        for (let i = 0; i < firstDow; i++) cells.push(h('div', { key: `pad-${i}`, className: 'dqs-cal-pad' }));
+        for (let day = 1; day <= daysInMonth; day++) {
+          const item = dayMap.get(day);
+          const tier = item?.avgTps != null ? tierForTps(item.avgTps) : 'empty';
+          const isToday = data?.todayKey === `${y}-${pad2(m)}-${pad2(day)}`;
+          cells.push(
+            h('div', {
+              key: `d-${day}`,
+              className: `dqs-cal-cell dqs-cal-${tier}${isToday ? ' dqs-cal-today' : ''}`,
+              title: item
+                ? `${item.day}: ${item.avgTps ?? '—'} t/s · ${formatTokens(item.totalTokens, zhFlag)} · ${item.requests}${t('dock.reqsSuffix')}`
+                : `${y}-${pad2(m)}-${pad2(day)}`,
+            },
+              h('div', { className: 'dqs-cal-top' },
+                h('span', { className: 'dqs-cal-day' }, String(day)),
+                item && item.models.length > 0
+                  ? h('span', { className: 'dqs-cal-dots' },
+                      item.models.slice(0, 3).map((mn) =>
+                        h('span', { key: mn, className: 'dqs-dot', style: { background: modelColor(mn) } }),
+                      ),
+                    )
+                  : null,
+              ),
+              item && item.avgTps != null
+                ? h('div', { className: 'dqs-cal-speed' }, formatTps(item.avgTps))
+                : null,
+              item
+                ? h('div', { className: 'dqs-cal-tok' }, formatTokens(item.totalTokens, zhFlag))
+                : null,
+            ),
+          );
+        }
+        return h('div', { className: 'dqs-cal-wrap' },
+          h('div', { className: 'dqs-cal-weekdays' },
+            weekdays.map((w) => h('span', { key: w }, w)),
+          ),
+          h('div', { className: 'dqs-cal-grid' }, cells),
+        );
+      };
+
+      const renderSpeedTrend = () => {
+        const steps = data?.recentSteps || [];
+        if (steps.length === 0) return h('div', { className: 'dqs-empty' }, t('an.noData'));
+        const maxTps = Math.max(100, ...steps.map((s) => s.tps || 0));
+        return h('div', { className: 'dqs-trend-chart' },
+          steps.map((st, idx) => {
+            const pct = Math.max(6, Math.round(((st.tps || 0) / maxTps) * 100));
+            const tier = tierForTps(st.tps);
+            return h('div', {
+              key: `${st.ts}-${idx}`,
+              className: 'dqs-trend-col',
+              title: `${formatShortTime(st.ts)} · ${st.model} · ${st.tps} t/s · ${formatTokens(st.outputTokens, zhFlag)} out`,
+            },
+              h('span', { className: 'dqs-trend-val' }, Math.round(st.tps)),
+              h('div', { className: 'dqs-trend-bar-bg' },
+                h('div', { className: `dqs-trend-bar dqs-bg-${tier}`, style: { height: `${pct}%` } }),
+              ),
+              h('span', { className: 'dqs-trend-lbl' }, formatShortTime(st.ts)),
+            );
+          }),
+        );
+      };
+
+      const avgTier = tierForTps(summary.avgTps);
+      const tierBadgeText = avgTier === 'low' ? t('an.tierFast') : avgTier === 'mid' ? t('an.tierMid') : avgTier === 'high' ? t('an.tierSlow') : '—';
+      const monthTitle = zhFlag ? `${month.slice(0, 4)}年${Number(month.slice(5, 7))}月` : month;
+
+      return ReactDOM.createPortal(
+        h('div', {
+          ref: panelRef,
+          tabIndex: -1,
+          className: 'dqs-analytics-pop',
+          role: 'dialog',
+          'aria-label': t(view === 'speed' ? 'an.tabSpeed' : view === 'tokens' ? 'an.tabTokens' : 'an.tabTools'),
+          style,
+        },
+          // Top header bar: View tabs + Scope + Time Range + Close
+          h('div', { className: 'dqs-an-header' },
+            h('div', { className: 'dqs-an-views', role: 'tablist' },
+              [
+                ['speed', '⚡', t('an.tabSpeed')],
+                ['tokens', '📊', t('an.tabTokens')],
+                ['tools', '🔧', t('an.tabTools')],
+              ].map(([id, icon, lbl]) =>
+                h('button', {
+                  key: id,
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': view === id ? 'true' : 'false',
+                  className: 'dqs-an-view-btn',
+                  'data-active': view === id ? 'true' : 'false',
+                  onClick: () => setView(id),
+                }, `${icon} ${lbl}`),
+              ),
+            ),
+            h('div', { className: 'dqs-an-filters' },
+              h('span', { className: 'dqs-an-flabel' }, t('an.scopeLabel')),
+              h('div', { className: 'dqs-seg' },
+                [
+                  ['recent', t('an.scopeRecent')],
+                  ['session', t('an.scopeSession')],
+                  ['project', t('an.scopeProject')],
+                  ['all', t('an.scopeAll')],
+                ].map(([sc, lbl]) =>
+                  h('button', {
+                    key: sc,
+                    type: 'button',
+                    className: 'dqs-seg-btn',
+                    'aria-pressed': scope === sc ? 'true' : 'false',
+                    'data-active': scope === sc ? 'true' : 'false',
+                    onClick: () => setScope(sc),
+                  }, lbl),
+                ),
+              ),
+              h('span', { className: 'dqs-an-flabel' }, t('an.rangeLabel')),
+              h('div', { className: 'dqs-seg' },
+                [
+                  ['today', t('an.rangeToday')],
+                  ['7d', t('an.range7d')],
+                  ['month', t('an.rangeMonth')],
+                  ['all', t('an.rangeAll')],
+                ].map(([rg, lbl]) =>
+                  h('button', {
+                    key: rg,
+                    type: 'button',
+                    className: 'dqs-seg-btn',
+                    'aria-pressed': range === rg ? 'true' : 'false',
+                    'data-active': range === rg ? 'true' : 'false',
+                    onClick: () => setRange(rg),
+                  }, lbl),
+                ),
+              ),
+              h('button', {
+                type: 'button',
+                className: 'dqs-pop-close',
+                'aria-label': t('pop.close'),
+                onClick: () => {
+                  onClose();
+                  if (anchorEl && typeof anchorEl.focus === 'function') anchorEl.focus();
+                },
+              }, '×'),
+            ),
+          ),
+
+          // Model Filter Pills Row (for Speed & Token views)
+          view !== 'tools' && availableModels.length > 0
+            ? h('div', { className: 'dqs-an-modelbar' },
+                h('span', { className: 'dqs-an-flabel' }, t('an.modelFilter')),
+                h('div', { className: 'dqs-an-pills' },
+                  availableModels.map((m, idx) => {
+                    const active = !excludedModels.has(m.model);
+                    return h('button', {
+                      key: m.model,
+                      type: 'button',
+                      className: 'dqs-model-pill',
+                      'data-active': active ? 'true' : 'false',
+                      'aria-pressed': active ? 'true' : 'false',
+                      onClick: () => toggleModel(m.model),
+                    },
+                      h('span', { className: 'dqs-dot', style: { background: modelColor(m.model, idx) } }),
+                      h('span', null, m.model),
+                    );
+                  }),
+                ),
+                h('span', { className: 'dqs-an-selected' },
+                  t('an.selectedModels', { sel: activeCount, total: availableModels.length }),
+                ),
+              )
+            : null,
+
+          // Main Content Area
+          h('div', { role: 'tabpanel' },
+          loading && !data
+            ? h('div', { className: 'dqs-empty' }, t('an.loading'))
+            : view === 'speed'
+              /* ---------- SPEED DASHBOARD (Matches Screenshot 1!) ---------- */
+              ? h('div', { className: 'dqs-an-split' },
+                  h('div', { className: 'dqs-an-left' },
+                    h('div', { className: 'dqs-an-subhead' },
+                      t('an.avgSpeedHead', { models: modelsBreakdown.length, turns: summary.turns || 0 }),
+                    ),
+                    h('div', { className: `dqs-an-hero dqs-tier-${avgTier}` },
+                      summary.avgTps != null ? `${formatTps(summary.avgTps)}` : '—',
+                      h('span', { className: 'dqs-an-hero-unit' }, ' t/s'),
+                    ),
+                    h('div', { className: `dqs-tier-pill dqs-tier-${avgTier}` }, tierBadgeText),
+
+                    modelsBreakdown.length > 0
+                      ? h(Fragment, null,
+                          h('div', { className: 'dqs-an-sec-lbl' }, t('an.modelDist')),
+                          h('div', { className: 'dqs-stack-bar' },
+                            modelsBreakdown.map((m, i) =>
+                              h('div', {
+                                key: m.model,
+                                className: 'dqs-stack-seg',
+                                style: { width: `${Math.max(2, m.sharePercent)}%`, background: modelColor(m.model, i) },
+                                title: `${m.model}: ${m.sharePercent}%`,
+                              }),
+                            ),
+                          ),
+                          h('div', { className: 'dqs-an-table' },
+                            h('div', { className: 'dqs-an-tr dqs-an-th' },
+                              h('span', null, t('an.colModel')),
+                              h('span', { className: 'dqs-num' }, t('an.colSpeed')),
+                              h('span', { className: 'dqs-num' }, t('an.colShare')),
+                            ),
+                            modelsBreakdown.slice(0, 6).map((m, i) =>
+                              h('div', { key: m.model, className: 'dqs-an-tr' },
+                                h('span', { className: 'dqs-an-mname' },
+                                  h('span', { className: 'dqs-dot', style: { background: modelColor(m.model, i) } }),
+                                  h('span', { className: 'dqs-trunc' }, m.model),
+                                ),
+                                h('span', { className: 'dqs-num' }, m.avgTps != null ? `${m.avgTps} t/s` : '—'),
+                                h('span', { className: 'dqs-num dqs-muted' }, `${m.sharePercent}%`),
+                              ),
+                            ),
+                          ),
+                        )
+                      : h('div', { className: 'dqs-empty-sm' }, t('an.noData')),
+
+                    h('div', { className: 'dqs-kpi-strip' },
+                      h('div', { className: 'dqs-kpi' },
+                        h('span', { className: 'dqs-kpi-lbl' }, t('an.maxDaily')),
+                        h('span', { className: 'dqs-kpi-val dqs-tier-low' }, summary.maxDailyTps != null ? formatTps(summary.maxDailyTps) : '—'),
+                      ),
+                      h('div', { className: 'dqs-kpi' },
+                        h('span', { className: 'dqs-kpi-lbl' }, t('an.minDaily')),
+                        h('span', { className: 'dqs-kpi-val dqs-tier-high' }, summary.minDailyTps != null ? formatTps(summary.minDailyTps) : '—'),
+                      ),
+                      h('div', { className: 'dqs-kpi' },
+                        h('span', { className: 'dqs-kpi-lbl' }, t('an.latestDaily')),
+                        h('span', { className: `dqs-kpi-val dqs-tier-${tierForTps(summary.latestDailyTps)}` },
+                          summary.latestDailyTps != null ? formatTps(summary.latestDailyTps) : '—',
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  h('div', { className: 'dqs-an-right' },
+                    h('div', { className: 'dqs-an-right-head' },
+                      h('span', { className: 'dqs-an-rtitle' },
+                        speedChartMode === 'calendar' ? t('an.calTitle') : t('an.trendTitle'),
+                      ),
+                      h('div', { className: 'dqs-an-rctrls' },
+                        h('div', { className: 'dqs-seg' },
+                          h('button', {
+                            type: 'button',
+                            className: 'dqs-seg-btn',
+                            'data-active': speedChartMode === 'calendar' ? 'true' : 'false',
+                            onClick: () => setSpeedChartMode('calendar'),
+                          }, t('an.viewCal')),
+                          h('button', {
+                            type: 'button',
+                            className: 'dqs-seg-btn',
+                            'data-active': speedChartMode === 'trend' ? 'true' : 'false',
+                            onClick: () => setSpeedChartMode('trend'),
+                          }, t('an.viewTrend')),
+                        ),
+                        speedChartMode === 'calendar'
+                          ? h('div', { className: 'dqs-month-nav' },
+                              h('button', { type: 'button', className: 'dqs-mini-btn', 'aria-label': zhFlag ? '上个月' : 'Previous month', onClick: () => setMonth((m) => shiftMonth(m, -1)) }, '‹'),
+                              h('span', { className: 'dqs-month-lbl' }, monthTitle),
+                              h('button', { type: 'button', className: 'dqs-mini-btn', 'aria-label': zhFlag ? '下个月' : 'Next month', onClick: () => setMonth((m) => shiftMonth(m, 1)) }, '›'),
+                            )
+                          : null,
+                      ),
+                    ),
+                    speedChartMode === 'calendar' ? renderSpeedCalendar() : renderSpeedTrend(),
+                  ),
+                )
+              : view === 'tokens'
+                /* ---------- TOKEN USAGE DASHBOARD ---------- */
+                ? h('div', { className: 'dqs-an-split' },
+                    h('div', { className: 'dqs-an-left' },
+                      h('div', { className: 'dqs-an-subhead' }, t('an.tokHero')),
+                      h('div', { className: 'dqs-an-hero' }, formatTokens(summary.totalTokens || 0, zhFlag)),
+                      h('div', { className: 'dqs-muted dqs-an-subline' },
+                        t('an.tokTurnsReqs', {
+                          turns: summary.turns || 0,
+                          reqs: summary.requests || 0,
+                          sessions: summary.sessions || 0,
+                        }),
+                      ),
+                      h('div', { className: 'dqs-pop-grid dqs-tok-grid' },
+                        h('div', { className: 'dqs-pop-label' }, t('an.tokInput')),
+                        h('div', { className: 'dqs-pop-val dqs-strong' }, formatTokens(summary.billedInput || 0, zhFlag)),
+                        h('div', { className: 'dqs-pop-label' }, t('an.tokCacheRead')),
+                        h('div', { className: 'dqs-pop-val' },
+                          h('span', { className: 'dqs-strong' }, formatTokens(summary.cacheRead || 0, zhFlag)),
+                          summary.cacheHitPercent != null
+                            ? h('span', { className: 'dqs-tier-low' }, ` (${summary.cacheHitPercent}%)`)
+                            : null,
+                        ),
+                        h('div', { className: 'dqs-pop-label' }, t('an.tokOutput')),
+                        h('div', { className: 'dqs-pop-val dqs-strong' }, formatTokens(summary.outputTokens || 0, zhFlag)),
+                        h('div', { className: 'dqs-pop-label' }, t('dock.ttftPrefix')),
+                        h('div', { className: 'dqs-pop-val' }, summary.avgTtftMs != null ? formatDuration(summary.avgTtftMs) : '—'),
+                      ),
+                    ),
+                    h('div', { className: 'dqs-an-right' },
+                      h('div', { className: 'dqs-an-right-head' },
+                        h('span', { className: 'dqs-an-rtitle' }, t('an.tokDailyTitle')),
+                      ),
+                      modelsBreakdown.length > 0
+                        ? h('div', { className: 'dqs-an-table dqs-an-table-4' },
+                            h('div', { className: 'dqs-an-tr4 dqs-an-th' },
+                              h('span', null, t('an.colModel')),
+                              h('span', { className: 'dqs-num' }, t('an.colTokens')),
+                              h('span', { className: 'dqs-num' }, t('an.colCache')),
+                              h('span', { className: 'dqs-num' }, t('an.colReqs')),
+                            ),
+                            modelsBreakdown.slice(0, 8).map((m, i) =>
+                              h('div', { key: m.model, className: 'dqs-an-tr4' },
+                                h('span', { className: 'dqs-an-mname' },
+                                  h('span', { className: 'dqs-dot', style: { background: modelColor(m.model, i) } }),
+                                  h('span', { className: 'dqs-trunc' }, m.model),
+                                ),
+                                h('span', { className: 'dqs-num dqs-strong' }, formatTokens(m.totalTokens, zhFlag)),
+                                h('span', { className: 'dqs-num dqs-tier-low' }, m.cacheHitPercent != null ? `${m.cacheHitPercent}%` : '—'),
+                                h('span', { className: 'dqs-num dqs-muted' }, String(m.requests)),
+                              ),
+                            ),
+                          )
+                        : h('div', { className: 'dqs-empty' }, t('an.noData')),
+                      (data?.dailySeries || []).length > 0
+                        ? h('div', { className: 'dqs-daily-bars' },
+                            (() => {
+                              const days = (data.dailySeries || []).slice(-14);
+                              const maxTok = Math.max(1, ...days.map((d) => d.totalTokens || 0));
+                              return days.map((d) =>
+                                h('div', {
+                                  key: d.day,
+                                  className: 'dqs-trend-col',
+                                  title: `${d.day}: ${formatTokens(d.totalTokens, zhFlag)} (${d.requests}${t('dock.reqsSuffix')})`,
+                                },
+                                  h('span', { className: 'dqs-trend-val' }, formatTokens(d.totalTokens, zhFlag)),
+                                  h('div', { className: 'dqs-trend-bar-bg' },
+                                    h('div', {
+                                      className: 'dqs-trend-bar dqs-bg-brand',
+                                      style: { height: `${Math.max(8, Math.round((d.totalTokens / maxTok) * 100))}%` },
+                                    }),
+                                  ),
+                                  h('span', { className: 'dqs-trend-lbl' }, d.day.slice(5)),
+                                ),
+                              );
+                            })(),
+                          )
+                        : null,
+                    ),
+                  )
+                /* ---------- TOOL CALLS & LATENCY DASHBOARD ---------- */
+                : h('div', { className: 'dqs-an-split' },
+                    h('div', { className: 'dqs-an-left' },
+                      h('div', { className: 'dqs-an-subhead' }, t('an.toolHero')),
+                      h('div', { className: 'dqs-an-hero' }, formatCount(summary.toolCalls || 0)),
+                      h('div', { className: 'dqs-tool-badges' },
+                        summary.toolErrors > 0
+                          ? h('span', { className: 'dqs-tier-pill dqs-tier-high' }, t('an.toolErrors', { n: summary.toolErrors }))
+                          : null,
+                        summary.toolCalls > 0
+                          ? h('span', { className: 'dqs-tier-pill dqs-tier-low' },
+                              t('an.toolSuccess', { pct: Math.round(((summary.toolCalls - (summary.toolErrors || 0)) / summary.toolCalls) * 100) }),
+                            )
+                          : null,
+                      ),
+                      h('div', { className: 'dqs-muted dqs-an-subline' },
+                        t('an.toolTime', {
+                          tool: formatDuration(summary.toolMs || 0),
+                          llm: formatDuration(summary.llmMs || 0),
+                        }),
+                      ),
+                    ),
+                    h('div', { className: 'dqs-an-right' },
+                      h('div', { className: 'dqs-an-right-head' },
+                        h('span', { className: 'dqs-an-rtitle' }, t('an.toolRankTitle')),
+                      ),
+                      (data?.toolBreakdown || []).length > 0
+                        ? h('div', { className: 'dqs-tool-list' },
+                            data.toolBreakdown.slice(0, 10).map((item) =>
+                              h('div', { key: item.name, className: 'dqs-tool-row' },
+                                h('div', { className: 'dqs-tool-row-top' },
+                                  h('code', { className: 'dqs-tool-name' }, item.name),
+                                  h('span', { className: 'dqs-tool-meta' },
+                                    h('strong', null, String(item.calls)),
+                                    item.errors > 0 ? h('span', { className: 'dqs-tier-high' }, ` ⊘${item.errors}`) : null,
+                                    h('span', { className: 'dqs-muted' }, ` · ${formatDuration(item.totalMs)} (${formatDuration(item.avgMs)}${zhFlag ? '/次' : '/call'})`),
+                                  ),
+                                ),
+                                h('div', { className: 'dqs-bar-track' },
+                                  h('div', { className: 'dqs-bar-fill dqs-bg-brand', style: { width: `${Math.max(3, item.sharePercent)}%` } }),
+                                ),
+                              ),
+                            ),
+                          )
+                        : h('div', { className: 'dqs-empty' }, t('an.noData')),
+                    ),
+                  ),
+          ),
+        ),
+        document.body,
+      );
+    }
+
+    /* =========================================================================
+     * 4. Quick Settings Gear Popover (right above ⚙ on bottom dock)
+     * ======================================================================= */
+    function QuickGearPopover({ anchorEl, store, state, t, onClose }) {
+      const panelRef = React.useRef(null);
+      const settings = state.settings;
+      const items = settings.dockItems || DEFAULT_DOCK_ITEMS;
+
+      const pos = useFloatingPosition(anchorEl, panelRef, 300, [settings]);
+
+      React.useEffect(() => {
+        if (panelRef.current && typeof panelRef.current.focus === 'function') {
+          panelRef.current.focus({ preventScroll: true });
+        }
+      }, []);
+
+      React.useEffect(() => {
+        const onKey = (e) => {
+          if (e.key === 'Escape') {
+            onClose();
+            if (anchorEl && typeof anchorEl.focus === 'function') anchorEl.focus();
+          }
+        };
+        const onPointerDown = (e) => {
+          const target = e.target;
+          if (anchorEl && anchorEl.contains(target)) return;
+          if (panelRef.current && panelRef.current.contains(target)) return;
+          onClose();
+        };
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('pointerdown', onPointerDown, true);
+        return () => {
+          document.removeEventListener('keydown', onKey);
+          document.removeEventListener('pointerdown', onPointerDown, true);
+        };
+      }, [anchorEl, onClose]);
+
+      if (!anchorEl || typeof document === 'undefined' || !document.body) return null;
+
+      const style = pos
+        ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, visibility: 'visible' }
+        : { left: '-9999px', top: '-9999px', width: '290px', visibility: 'hidden' };
+
+      const toggleItem = (key, checked) => {
+        void store.updateSettings({ dockItems: { ...items, [key]: checked } });
+      };
+
+      return ReactDOM.createPortal(
+        h('div', {
+          ref: panelRef,
+          tabIndex: -1,
+          className: 'dqs-popover dqs-gear-pop',
+          role: 'dialog',
+          'aria-label': t('an.gearTitle'),
+          style,
+        },
+          h('div', { className: 'dqs-pop-head' },
+            h('div', { className: 'dqs-pop-title' }, `⚙ ${t('an.gearTitle')}`),
+            h('button', {
+              type: 'button',
+              className: 'dqs-pop-close',
+              'aria-label': t('pop.close'),
+              onClick: onClose,
+            }, '×'),
+          ),
+          h('div', { className: 'dqs-gear-list' },
+            ['speed', 'ttft', 'session', 'cache', 'counts', 'durations', 'today', 'total', 'tools'].map((k) =>
+              h('label', { key: k, className: 'dqs-gear-item' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: Boolean(items[k]),
+                  onChange: (e) => toggleItem(k, e.currentTarget.checked),
+                }),
+                h('span', null, t(`item.${k}`)),
+              ),
+            ),
+            h('div', { className: 'dqs-gear-sep' }),
+            h('label', { className: 'dqs-gear-item' },
+              h('input', {
+                type: 'checkbox',
+                checked: Boolean(settings.replaceNativeStats),
+                onChange: (e) => { void store.updateSettings({ replaceNativeStats: e.currentTarget.checked }); },
+              }),
+              h('span', null, t('sec.replaceNative')),
+            ),
+            h('label', { className: 'dqs-gear-item' },
+              h('input', {
+                type: 'checkbox',
+                checked: Boolean(settings.hideExternalStatsConfig),
+                onChange: (e) => { void store.updateSettings({ hideExternalStatsConfig: e.currentTarget.checked }); },
+              }),
+              h('span', null, t('sec.hideExtStats')),
+            ),
+          ),
+          h('div', { className: 'dqs-gear-row' },
+            h('span', { className: 'dqs-hint' }, t('sec.displayMode')),
+            h('div', { className: 'dqs-seg' },
+              [
+                ['used', t('pop.modeUsed')],
+                ['remaining', t('pop.modeRemaining')],
+                ['both', t('pop.modeBoth')],
+              ].map(([val, lbl]) =>
+                h('button', {
+                  key: val,
+                  type: 'button',
+                  className: 'dqs-seg-btn',
+                  'aria-pressed': settings.quotaDisplayMode === val ? 'true' : 'false',
+                  'data-active': settings.quotaDisplayMode === val ? 'true' : 'false',
+                  onClick: () => { void store.updateSettings({ quotaDisplayMode: val }); },
+                }, lbl),
+              ),
+            ),
+          ),
+          h('div', { className: 'dqs-gear-row', style: { marginTop: '6px' } },
+            h('span', { className: 'dqs-hint' }, t('sec.speedMode')),
+            h('div', { className: 'dqs-seg' },
+              [
+                ['latest', t('speed.latest')],
+                ['average', t('speed.average')],
+              ].map(([val, lbl]) =>
+                h('button', {
+                  key: val,
+                  type: 'button',
+                  className: 'dqs-seg-btn',
+                  'aria-pressed': (settings.speedDisplayMode || 'latest') === val ? 'true' : 'false',
+                  'data-active': (settings.speedDisplayMode || 'latest') === val ? 'true' : 'false',
+                  onClick: () => { void store.updateSettings({ speedDisplayMode: val }); },
+                }, lbl),
+              ),
+            ),
+          ),
+          h('div', { className: 'dqs-pop-footer' },
+            h('div', { className: 'dqs-pop-note' }, t('an.gearHint')),
+          ),
+        ),
+        document.body,
+      );
+    }
+
+    /* =========================================================================
+     * 5. Uncluttered, Clickable Bottom Statusbar (conversation.composer.dock)
+     * ======================================================================= */
+    function DockStatusbar({
+      store,
+      modelDirectories,
+      sessionId,
+      useChat = noopHook,
+      useProjection = noopHook,
+      useSessions = noopHook,
+      t: tProp,
+    }) {
+      const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+      const t = React.useMemo(() => createFallbackT(tProp), [tProp]);
+      const zhFlag = isZhLocale(t);
+      const settings = state.settings;
+      const items = settings.dockItems || DEFAULT_DOCK_ITEMS;
+
+      const settledNodes = useChat((s) => s?.legacy?.nodes);
+      const usage = useProjection('tokenUsage');
+      const projectedStats = useProjection('sessionStats');
+      const cwd = useSessions((s) => (sessionId ? s?.byId?.[sessionId]?.cwd : '')) || '';
+
+      const stats = React.useMemo(() => projectedStats ?? deriveStatsFromNodes(settledNodes || []), [projectedStats, settledNodes]);
+      const derivedTools = React.useMemo(() => deriveStatsFromNodes(settledNodes || []), [settledNodes]);
+
+      const modelInfo = useActiveModel({
+        sessionId,
+        useProjection,
+        modelDirectories,
+        defaultModel: state.defaultModel,
+      });
+
+      const effectiveAdapterId = state.manualPeekAdapterId || (!settings.autoFollowModel ? settings.pinnedAdapterId : '');
+      const quotaKey = store.keyFor(modelInfo.provider, modelInfo.model, effectiveAdapterId);
+      const snapshot = state.snapshots[quotaKey] || null;
+
+      const dockKey = `${sessionId || ''}|${cwd || ''}`;
+      const dockSummary = state.dockSummaryByKey[dockKey] || null;
+
+      React.useEffect(() => {
+        if (!settings.enabled || !settings.statusbarEnabled) return;
+        const unregQuota = store.registerActiveKey(quotaKey);
+        const unregDock = store.registerDockKey(sessionId, cwd);
+        void store.fetchQuota(modelInfo.provider, modelInfo.model, effectiveAdapterId, 'poll');
+        void store.fetchDockSummary(sessionId, cwd);
+        return () => {
+          unregQuota();
+          unregDock();
+        };
+      }, [settings.enabled, settings.statusbarEnabled, quotaKey, sessionId, cwd, modelInfo.provider, modelInfo.model, effectiveAdapterId, store]);
+
+      // Refresh dock summary immediately (bypassing 3s scan debounce) whenever a new step settles,
+      // plus one short deferred re-check for async zstd log flush.
+      const stepCount = stats?.steps || 0;
+      React.useEffect(() => {
+        if (!settings.enabled || !settings.statusbarEnabled || stepCount === 0) return;
+        void store.fetchDockSummary(sessionId, cwd, { fresh: true });
+        const timer = window.setTimeout(() => {
+          void store.fetchDockSummary(sessionId, cwd, { fresh: true });
+        }, 450);
+        return () => window.clearTimeout(timer);
+      }, [settings.enabled, settings.statusbarEnabled, stepCount, sessionId, cwd, store]);
+
+      // Active analytics or gear popover state (close cleanly on session switch or anchor detach)
+      const [activeModal, setActiveModal] = React.useState(null); // { kind: 'analytics'|'gear', view, scope, range, anchor }
+      const closeActiveModal = React.useCallback(() => setActiveModal(null), []);
+      React.useEffect(() => { setActiveModal(null); }, [sessionId]);
+      React.useEffect(() => {
+        if (activeModal && activeModal.anchor && !activeModal.anchor.isConnected) {
+          setActiveModal(null);
+        }
+      });
+      const toggleAnalytics = (view, scope, range, e) => {
+        const el = e.currentTarget;
+        setActiveModal((prev) =>
+          prev && prev.kind === 'analytics' && prev.view === view && prev.anchor === el
+            ? null
+            : { kind: 'analytics', view, scope, range, anchor: el },
+        );
+      };
+      const toggleGear = (e) => {
+        const el = e.currentTarget;
+        setActiveModal((prev) => (prev && prev.kind === 'gear' ? null : { kind: 'gear', anchor: el }));
+      };
+
+      if (!settings.enabled) return null;
+      const showDockChip = settings.chipPlacement === 'dock' || settings.chipPlacement === 'both';
+      const showStats = settings.statusbarEnabled;
+      if (!showDockChip && !showStats) return null;
+
+      const tpl = (settings.template || '').trim();
+
+      // Compute clean live readings: support both Latest single-step speed (default) and Session Average speed!
+      const speedMode = settings.speedDisplayMode || 'latest';
+      const sessionAvgTps = stats.decodeMs > 0
+        ? stats.decodeTokens / (stats.decodeMs / 1000)
+        : (dockSummary?.session?.avgTps ?? dockSummary?.today?.avgTps ?? null);
+      const latestStepTps = derivedTools.latestTps ?? dockSummary?.session?.latestTps ?? dockSummary?.today?.latestTps ?? null;
+      const liveTps = speedMode === 'average'
+        ? (sessionAvgTps ?? latestStepTps)
+        : (latestStepTps ?? sessionAvgTps);
+      const billedIn = usage ? billedInputTokens(usage) : (dockSummary?.session?.billedInput || 0);
+      const outTok = usage ? (usage.outputTokens || 0) : (dockSummary?.session?.outputTokens || 0);
+      const sessTokens = billedIn + outTok;
+      const sessTurns = stats.turns || dockSummary?.session?.turns || 0;
+      const sessSteps = stats.steps || dockSummary?.session?.steps || 0;
+      const llmMs = stats.llmMs || dockSummary?.session?.llmMs || 0;
+      const toolMs = stats.toolMs || dockSummary?.session?.toolMs || 0;
+      const todayTokens = dockSummary?.today?.totalTokens || 0;
+      const allTokens = dockSummary?.all?.totalTokens || 0;
+      const allSessions = dockSummary?.all?.sessions || 0;
+      const toolCalls = Math.max(derivedTools.toolCalls || 0, dockSummary?.session?.toolCalls || 0);
+      const toolErrors = Math.max(derivedTools.toolErrors || 0, dockSummary?.session?.toolErrors || 0);
+      const ttftAvgMs = stats.ttftSteps > 0 ? (stats.ttftMs / stats.ttftSteps) : (dockSummary?.session?.avgTtftMs ?? null);
+      const cachePct = cacheHitPercent(usage) ?? (dockSummary?.session?.cacheHitPercent != null ? String(dockSummary.session.cacheHitPercent) : null);
+
+      const pillNodes = [];
+      if (showStats && tpl !== '') {
+        const rendered = renderTemplateString(tpl, {
+          stats,
+          usage,
+          modelInfo,
+          snapshot,
+          displayMode: settings.quotaDisplayMode,
+          speedMode,
+          latestTps: latestStepTps,
+          avgTps: sessionAvgTps,
+          zhFlag,
+        }).trim();
+        if (rendered) {
+          pillNodes.push(
+            h('button', {
+              key: 'tpl',
+              type: 'button',
+              className: 'dqs-dock-btn dqs-dock-tpl',
+              title: `${rendered} (${t('dock.speedTip')})`,
+              'aria-label': rendered,
+              onClick: (e) => toggleAnalytics('speed', 'all', 'month', e),
+            }, h('span', { className: 'dqs-dock-text' }, rendered)),
+          );
+        }
+      } else if (showStats) {
+        // 1. Speed + TTFT compact pill (supports Latest single-step vs Session average; tooltip shows both!)
+        const showSpd = items.speed && liveTps != null;
+        const showTtft = items.ttft && ttftAvgMs != null;
+        if (showSpd || showTtft) {
+          const tier = showSpd ? tierForTps(liveTps) : 'neutral';
+          const tipParts = [];
+          if (latestStepTps != null) tipParts.push(`${t('speed.latest')} ${formatTps(latestStepTps)} tok/s`);
+          if (sessionAvgTps != null) tipParts.push(`${t('speed.average')} ${formatTps(sessionAvgTps)} tok/s`);
+          if (showTtft) tipParts.push(`${t('dock.ttftPrefix')} ${formatDuration(ttftAvgMs)}`);
+          pillNodes.push(
+            h('button', {
+              key: 'speed',
+              type: 'button',
+              className: 'dqs-dock-btn',
+              title: `${tipParts.join(' · ')} — ${t('dock.speedTip')}`,
+              'aria-expanded': activeModal?.kind === 'analytics' && activeModal.view === 'speed' ? 'true' : 'false',
+              onClick: (e) => toggleAnalytics('speed', 'all', 'month', e),
+            },
+              showSpd ? h('span', { className: `dqs-tier-${tier} dqs-strong` }, `⚡${formatTpsInt(liveTps)}t/s`) : null,
+              showSpd && showTtft ? h('span', { className: 'dqs-dock-dot', 'aria-hidden': 'true' }, '·') : null,
+              showTtft ? h('span', { className: 'dqs-muted' }, `${t('dock.ttftPrefix')}${formatCompactDuration(ttftAvgMs)}`) : null,
+            ),
+          );
+        }
+
+        // 2. Session Input/Output Tokens + Cache hit compact pill (preserves dsh-statusbar-config input/output/cache)
+        const showSessTok = items.session && (sessTokens > 0 || sessSteps > 0);
+        const showCache = items.cache && cachePct != null;
+        if (showSessTok || showCache) {
+          const inCompact = formatTokens(billedIn, false);
+          const outCompact = formatTokens(outTok, false);
+          const tipParts = [];
+          if (showSessTok) tipParts.push(zhFlag ? `输入 ${inCompact} · 输出 ${outCompact}` : `In ${inCompact} · Out ${outCompact}`);
+          if (showCache) tipParts.push(`${t('dock.cachePrefix')} ${cachePct}%`);
+          pillNodes.push(
+            h('button', {
+              key: 'session',
+              type: 'button',
+              className: 'dqs-dock-btn',
+              title: `${tipParts.join(' · ')} — ${t('dock.sessionTip')}`,
+              'aria-expanded': activeModal?.kind === 'analytics' && activeModal.view === 'tokens' && activeModal.scope === 'session' ? 'true' : 'false',
+              onClick: (e) => toggleAnalytics('tokens', 'session', 'all', e),
+            },
+              h('span', { className: 'dqs-dock-icon', 'aria-hidden': 'true' }, '💬'),
+              showSessTok ? h('span', { className: 'dqs-strong' }, `${inCompact}/${outCompact}`) : null,
+              showSessTok && showCache ? h('span', { className: 'dqs-dock-dot', 'aria-hidden': 'true' }, '·') : null,
+              showCache ? h('span', { className: 'dqs-muted' }, zhFlag ? `缓${cachePct}%` : `${cachePct}%`) : null,
+            ),
+          );
+        }
+
+        // 3. Turns/Steps + LLM/Tool duration compact pill (preserves dsh-statusbar-config turns/steps/llm/tool)
+        const showCounts = items.counts && (sessTurns > 0 || sessSteps > 0);
+        const showDur = items.durations && (llmMs > 0 || toolMs > 0);
+        if (showCounts || showDur) {
+          const countText = zhFlag ? `${sessTurns}轮${sessSteps}步` : `${sessTurns}t/${sessSteps}s`;
+          const durText = llmMs > 0 && toolMs > 0
+            ? `${formatCompactDuration(llmMs)}/${formatCompactDuration(toolMs)}`
+            : (llmMs > 0 ? formatCompactDuration(llmMs) : formatCompactDuration(toolMs));
+          const tipParts = [];
+          if (showCounts) tipParts.push(zhFlag ? `${sessTurns} 轮 · ${sessSteps} 步` : `${sessTurns} turns · ${sessSteps} steps`);
+          if (llmMs > 0) tipParts.push(`LLM ${formatDuration(llmMs)}`);
+          if (toolMs > 0) tipParts.push(zhFlag ? `工具调用 ${formatDuration(toolMs)}` : `Tools ${formatDuration(toolMs)}`);
+          pillNodes.push(
+            h('button', {
+              key: 'activity',
+              type: 'button',
+              className: 'dqs-dock-btn',
+              title: `${tipParts.join(' | ')} — ${t('dock.activityTip')}`,
+              onClick: (e) => toggleAnalytics('tools', 'session', 'all', e),
+            },
+              h('span', { className: 'dqs-dock-icon', 'aria-hidden': 'true' }, '⏱'),
+              showCounts ? h('span', null, countText) : null,
+              showCounts && showDur ? h('span', { className: 'dqs-dock-dot', 'aria-hidden': 'true' }, '·') : null,
+              showDur ? h('span', { className: 'dqs-muted' }, durText) : null,
+            ),
+          );
+        }
+
+        // 4. Today total tokens (ZCode style)
+        if (items.today && todayTokens > 0) {
+          pillNodes.push(
+            h('button', {
+              key: 'today',
+              type: 'button',
+              className: 'dqs-dock-btn',
+              title: t('dock.todayTip'),
+              onClick: (e) => toggleAnalytics('tokens', 'all', 'today', e),
+            },
+              h('span', { className: 'dqs-dock-icon', 'aria-hidden': 'true' }, '📅'),
+              h('span', { className: 'dqs-muted' }, t('dock.todayTag')),
+              h('span', { className: 'dqs-strong' }, formatTokens(todayTokens, zhFlag)),
+            ),
+          );
+        }
+
+        // 5. All-time total tokens (optional)
+        if (items.total && allTokens > 0) {
+          pillNodes.push(
+            h('button', {
+              key: 'total',
+              type: 'button',
+              className: 'dqs-dock-btn',
+              title: t('dock.totalTip'),
+              onClick: (e) => toggleAnalytics('tokens', 'all', 'all', e),
+            },
+              h('span', { className: 'dqs-dock-icon', 'aria-hidden': 'true' }, '📁'),
+              h('span', { className: 'dqs-strong' }, formatTokens(allTokens, zhFlag)),
+              allSessions > 0 ? h('span', { className: 'dqs-muted' }, `${allSessions}${t('dock.sessSuffix')}`) : null,
+            ),
+          );
+        }
+
+        // 6. Tool calls & errors (ZCode style)
+        if (items.tools && toolCalls > 0) {
+          pillNodes.push(
+            h('button', {
+              key: 'tools',
+              type: 'button',
+              className: 'dqs-dock-btn',
+              title: t('dock.toolsTip'),
+              'aria-expanded': activeModal?.kind === 'analytics' && activeModal.view === 'tools' ? 'true' : 'false',
+              onClick: (e) => toggleAnalytics('tools', 'session', 'all', e),
+            },
+              h('span', { className: 'dqs-dock-icon', 'aria-hidden': 'true' }, '🔧'),
+              h('span', { className: 'dqs-strong' }, String(toolCalls)),
+              toolErrors > 0 ? h('span', { className: 'dqs-tier-high' }, `⊘${toolErrors}`) : null,
+            ),
+          );
+        }
+      }
+
+      if (!showDockChip && pillNodes.length === 0 && !showStats) return null;
+
+      return h(Fragment, null,
+        h('div', { className: 'dqs-dock-wrap', 'data-dsh-quota-statusbar': 'true' },
+          showDockChip
+            ? h(QuotaChip, { store, modelDirectories, sessionId, useProjection, t: tProp, placement: 'dock' })
+            : null,
+          pillNodes.map((node, i) =>
+            h(Fragment, { key: node.key || i },
+              i > 0 ? h('span', { className: 'dqs-dock-sep', 'aria-hidden': 'true' }, '|') : null,
+              node,
+            ),
+          ),
+          showStats
+            ? h('button', {
+                type: 'button',
+                className: 'dqs-dock-btn dqs-dock-gear',
+                title: t('dock.gearTip'),
+                'aria-label': t('an.gearTitle'),
+                'aria-expanded': activeModal?.kind === 'gear' ? 'true' : 'false',
+                onClick: toggleGear,
+              }, '⚙')
+            : null,
+        ),
+        activeModal?.kind === 'analytics' && activeModal.anchor?.isConnected
+          ? h(AnalyticsPopover, {
+              anchorEl: activeModal.anchor,
+              initialView: activeModal.view,
+              initialScope: activeModal.scope,
+              initialRange: activeModal.range,
+              sessionId,
+              cwd,
+              store,
+              t,
+              onClose: closeActiveModal,
+            })
+          : null,
+        activeModal?.kind === 'gear' && activeModal.anchor?.isConnected
+          ? h(QuickGearPopover, {
+              anchorEl: activeModal.anchor,
+              store,
+              state,
+              t,
+              onClose: closeActiveModal,
+            })
+          : null,
+      );
+    }
+
+    function ShadowedNativePill() {
+      return null;
+    }
+
+    /* =========================================================================
+     * 6. Settings Card (Settings → Plugins → Quota & status bar)
+     * ======================================================================= */
+    const TEMPLATE_VARS = [
+      'tps', 'tpsLatest', 'tpsAvg', 'ttft', 'cache', 'input', 'output', 'turns', 'steps', 'llm', 'tool',
+      'model', 'provider', 'plan', 'quota', 'quota5h', 'quota7d', 'remain5h', 'remain7d', 'balance',
+    ];
+
+    const PRESET_TEMPLATES = {
+      default: '',
+      zcode: '${tps} tok/s · 首字 ${ttft}s | 缓存 ${cache}% | 入 ${input} 出 ${output} | ${quota}',
+      compact: '${tps} tok/s | ${model} | 5时剩 ${remain5h} · 7天剩 ${remain7d}',
+      perf: '首字 ${ttft}s · ${tps} tok/s | 缓存 ${cache}% | 输入 ${input} · 输出 ${output} | ${turns}轮/${steps}步',
+    };
+
+    const PRESET_TEMPLATES_EN = {
+      default: '',
+      zcode: '${tps} tok/s · TTFT ${ttft}s | Cache ${cache}% | In ${input} Out ${output} | ${quota}',
+      compact: '${tps} tok/s | ${model} | 5h left ${remain5h} · 7d left ${remain7d}',
+      perf: 'TTFT ${ttft}s · ${tps} tok/s | Cache ${cache}% | In ${input} · Out ${output} | ${turns}t/${steps}s',
+    };
+
+    function BundleConfigCard(props) {
+      return props.view === 'summary' ? null : h(SettingsCard, props);
+    }
+
+    function SettingsCard({ store, t: tProp }) {
+      const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+      const t = React.useMemo(() => createFallbackT(tProp), [tProp]);
+      const zhFlag = isZhLocale(t);
+      const settings = state.settings;
+      const dockItems = settings.dockItems || DEFAULT_DOCK_ITEMS;
+
+      const [open, setOpen] = React.useState(false);
+      const [tab, setTab] = React.useState('display');
+      const [busy, setBusy] = React.useState(false);
+      const [notice, setNotice] = React.useState(null);
+      const [tplDraft, setTplDraft] = React.useState(null);
+      const tplRef = React.useRef(null);
+
+      const [expandedProv, setExpandedProv] = React.useState('');
+      const [keyDrafts, setKeyDrafts] = React.useState({});
+      const [urlDrafts, setUrlDrafts] = React.useState({});
+      const [patternDrafts, setPatternDrafts] = React.useState({});
+      const [testResults, setTestResults] = React.useState({});
+      const [testingId, setTestingId] = React.useState('');
+
+      const [customForm, setCustomForm] = React.useState({
+        id: '',
+        name: '',
+        protocol: 'auto',
+        kind: 'balance',
+        matchPattern: '',
+        url: '',
+        method: 'GET',
+        authHeader: 'Authorization',
+        authPrefix: 'Bearer ',
+        credentialRef: '',
+        apiKey: '',
+        fiveHourUsed: '',
+        fiveHourRemain: '',
+        weeklyUsed: '',
+        balance: '',
+        currency: '',
+        planName: '',
+      });
+
+      React.useEffect(() => {
+        if (open) void store.loadAdapters();
+      }, [open, store]);
+
+      const savePatch = async (patch, msgKey = 'msg.saved') => {
+        setBusy(true);
+        setNotice(null);
+        try {
+          await store.updateSettings(patch);
+          setNotice({ kind: 'success', text: t(msgKey) });
+        } catch (err) {
+          setNotice({ kind: 'error', text: err?.message || String(err) });
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const commitTemplate = async () => {
+        if (tplDraft === null) return;
+        const val = tplDraft;
+        setTplDraft(null);
+        if (val === settings.template) return;
+        await savePatch({ template: val });
+      };
+
+      const insertVar = (varName) => {
+        const token = '${' + varName + '}';
+        const input = tplRef.current;
+        const base = tplDraft ?? settings.template;
+        if (!input) {
+          setTplDraft(base + token);
+          return;
+        }
+        const start = input.selectionStart ?? base.length;
+        const end = input.selectionEnd ?? base.length;
+        const next = base.slice(0, start) + token + base.slice(end);
+        setTplDraft(next);
+        requestAnimationFrame(() => {
+          input.focus();
+          const caret = start + token.length;
+          input.setSelectionRange(caret, caret);
+        });
+      };
+
+      const toggleAdapterEnabled = async (adapterId, enabled) => {
+        const cur = new Set(settings.disabledAdapters || []);
+        if (enabled) cur.delete(adapterId);
+        else cur.add(adapterId);
+        await savePatch({ disabledAdapters: [...cur] });
+        void store.loadAdapters();
+      };
+
+      const saveProviderKey = async (adapter, remove = false) => {
+        const ref = adapter.override?.credentialRef || adapter.credentialRef;
+        if (!ref) return;
+        setBusy(true);
+        setNotice(null);
+        try {
+          await store.saveCredential(ref, remove ? '' : (keyDrafts[adapter.id] || ''), remove);
+          setKeyDrafts((prev) => ({ ...prev, [adapter.id]: '' }));
+          setNotice({ kind: 'success', text: t(remove ? 'msg.keyCleared' : 'msg.keySaved') });
+        } catch (err) {
+          setNotice({ kind: 'error', text: err?.message || String(err) });
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const saveProviderOverride = async (adapter) => {
+        const nextOverrides = { ...(settings.providerOverrides || {}) };
+        const baseUrl = (urlDrafts[adapter.id] ?? adapter.override?.baseUrl ?? '').trim();
+        const rawPatterns = (patternDrafts[adapter.id] ?? (adapter.override?.modelPatterns || []).join(', ')).trim();
+        const modelPatterns = rawPatterns ? rawPatterns.split(',').map((s) => s.trim()).filter(Boolean) : [];
+        const entry = { ...(nextOverrides[adapter.id] || {}) };
+        if (baseUrl) entry.baseUrl = baseUrl; else delete entry.baseUrl;
+        if (modelPatterns.length) entry.modelPatterns = modelPatterns; else delete entry.modelPatterns;
+        if (Object.keys(entry).length > 0) nextOverrides[adapter.id] = entry;
+        else delete nextOverrides[adapter.id];
+        await savePatch({ providerOverrides: nextOverrides });
+        void store.loadAdapters();
+      };
+
+      const runAdapterTest = async (adapterId) => {
+        setTestingId(adapterId);
+        try {
+          const res = await store.testAdapter(adapterId);
+          setTestResults((prev) => ({ ...prev, [adapterId]: res.snapshot }));
+        } catch (err) {
+          setTestResults((prev) => ({
+            ...prev,
+            [adapterId]: { status: 'network_error', statusMessage: err?.message || String(err) },
+          }));
+        } finally {
+          setTestingId('');
+        }
+      };
+
+      const addCustomAdapter = async () => {
+        const id = customForm.id.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+        const rawUrl = customForm.url.trim();
+        let urlValid = false;
+        try {
+          const parsed = new URL(rawUrl);
+          urlValid = (parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password;
+        } catch {}
+        if (!id || !urlValid) {
+          setNotice({
+            kind: 'error',
+            text: zhFlag
+              ? '请填写有效的适配器 ID 与 http(s):// 地址（不可包含账号密码）'
+              : 'Please enter a valid adapter ID and http(s):// URL (no embedded credentials)',
+          });
+          return;
+        }
+        const rawRef = (customForm.credentialRef.trim() || `QUOTA_CUSTOM_${id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_KEY`).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+        const credRef = rawRef.startsWith('QUOTA_') ? rawRef : `QUOTA_CUSTOM_${rawRef}`;
+        const newDef = {
+          id,
+          name: customForm.name.trim() || id,
+          protocol: customForm.protocol || 'auto',
+          kind: customForm.kind,
+          matchPattern: customForm.matchPattern.trim(),
+          url: rawUrl,
+          method: customForm.method,
+          authHeader: customForm.authHeader.trim() || 'Authorization',
+          authPrefix: customForm.authPrefix,
+          credentialRef: credRef,
+          paths: customForm.protocol === 'json'
+            ? {
+                fiveHourUsed: customForm.fiveHourUsed.trim(),
+                fiveHourRemain: customForm.fiveHourRemain.trim(),
+                weeklyUsed: customForm.weeklyUsed.trim(),
+                balance: customForm.balance.trim(),
+                currency: customForm.currency.trim(),
+                planName: customForm.planName.trim(),
+              }
+            : {},
+        };
+        const list = (settings.customAdapters || []).filter((x) => x.id !== id);
+        list.push(newDef);
+        setBusy(true);
+        setNotice(null);
+        try {
+          // Persist adapter definition FIRST so an invalid/rejected entry never leaves an orphaned secret
+          const saved = await store.updateSettings({ customAdapters: list });
+          const confirmed = (saved.customAdapters || []).some((x) => x.id === id);
+          if (!confirmed) {
+            throw new Error(zhFlag ? '适配器配置未通过安全校验（请检查地址是否合法）' : 'Adapter rejected by validation (check URL)');
+          }
+          if (customForm.apiKey.trim()) {
+            await store.saveCredential(credRef, customForm.apiKey.trim(), false);
+          }
+          await store.loadAdapters();
+          setCustomForm({
+            id: '', name: '', protocol: 'auto', kind: 'balance', matchPattern: '', url: '', method: 'GET',
+            authHeader: 'Authorization', authPrefix: 'Bearer ', credentialRef: '', apiKey: '',
+            fiveHourUsed: '', fiveHourRemain: '', weeklyUsed: '', balance: '', currency: '', planName: '',
+          });
+          setNotice({ kind: 'success', text: t('msg.saved') });
+        } catch (err) {
+          setNotice({ kind: 'error', text: err?.message || String(err) });
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const removeCustomAdapter = async (customId) => {
+        const list = (settings.customAdapters || []).filter((x) => x.id !== customId);
+        await savePatch({ customAdapters: list });
+        void store.loadAdapters();
+      };
+
+      const presets = zhFlag ? PRESET_TEMPLATES : PRESET_TEMPLATES_EN;
+
+      return h('li', { className: 'dqs-card', 'data-open': open ? 'true' : 'false' },
+        h('button', {
+          type: 'button',
+          className: 'dqs-card-header',
+          'aria-expanded': open ? 'true' : 'false',
+          onClick: () => setOpen((v) => !v),
+        },
+          h('span', { className: 'dqs-card-heading' },
+            h('span', { className: 'dqs-card-title' }, t('card.title')),
+            h('span', { className: 'dqs-card-desc' }, t('card.description')),
+          ),
+          h('svg', { className: 'dqs-chevron', viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+            h('path', { d: 'm4 6 4 4 4-4', stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round', strokeLinejoin: 'round' }),
+          ),
+        ),
+
+        open
+          ? h('div', { className: 'dqs-card-body' },
+              h('div', { className: 'dqs-tabs', role: 'tablist' },
+                [
+                  ['display', t('tab.display')],
+                  ['providers', state.adaptersLoaded ? `${t('tab.providers')} (${state.adapters.length})` : t('tab.providers')],
+                  ['extensions', t('tab.extensions')],
+                ].map(([id, label]) =>
+                  h('button', {
+                    key: id,
+                    type: 'button',
+                    role: 'tab',
+                    'aria-selected': tab === id ? 'true' : 'false',
+                    className: 'dqs-tab',
+                    'data-active': tab === id ? 'true' : 'false',
+                    onClick: () => setTab(id),
+                  }, label),
+                ),
+              ),
+
+              /* ==================== TAB 1: DISPLAY & TEMPLATE ==================== */
+              tab === 'display'
+                ? h('div', { className: 'dqs-tab-panel', role: 'tabpanel' },
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.enabled')),
+                        h('span', { className: 'dqs-hint' }, t('sec.enabledHint')),
+                      ),
+                      h('label', { className: 'dqs-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          'aria-label': t('sec.enabled'),
+                          checked: settings.enabled,
+                          disabled: busy,
+                          onChange: (e) => { void savePatch({ enabled: e.currentTarget.checked }); },
+                        }),
+                        h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.chipPlacement')),
+                        h('span', { className: 'dqs-hint' }, t('sec.chipPlacementHint')),
+                      ),
+                      h('select', {
+                        className: 'dqs-select',
+                        'aria-label': t('sec.chipPlacement'),
+                        value: settings.chipPlacement,
+                        disabled: busy,
+                        onChange: (e) => { void savePatch({ chipPlacement: e.currentTarget.value }); },
+                      },
+                        h('option', { value: 'composer' }, t('place.composer')),
+                        h('option', { value: 'dock' }, t('place.dock')),
+                        h('option', { value: 'both' }, t('place.both')),
+                        h('option', { value: 'hidden' }, t('place.hidden')),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.displayMode')),
+                        h('span', { className: 'dqs-hint' }, t('sec.displayModeHint')),
+                      ),
+                      h('div', { className: 'dqs-seg', role: 'group', 'aria-label': t('sec.displayMode') },
+                        [
+                          ['used', t('pop.modeUsed')],
+                          ['remaining', t('pop.modeRemaining')],
+                          ['both', t('pop.modeBoth')],
+                        ].map(([val, lbl]) =>
+                          h('button', {
+                            key: val,
+                            type: 'button',
+                            className: 'dqs-seg-btn',
+                            disabled: busy,
+                            'aria-pressed': settings.quotaDisplayMode === val ? 'true' : 'false',
+                            'data-active': settings.quotaDisplayMode === val ? 'true' : 'false',
+                            onClick: () => { void savePatch({ quotaDisplayMode: val }); },
+                          }, lbl),
+                        ),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.speedMode')),
+                        h('span', { className: 'dqs-hint' }, t('sec.speedModeHint')),
+                      ),
+                      h('div', { className: 'dqs-seg', role: 'group', 'aria-label': t('sec.speedMode') },
+                        [
+                          ['latest', t('speed.latest')],
+                          ['average', t('speed.average')],
+                        ].map(([val, lbl]) =>
+                          h('button', {
+                            key: val,
+                            type: 'button',
+                            className: 'dqs-seg-btn',
+                            disabled: busy,
+                            'aria-pressed': (settings.speedDisplayMode || 'latest') === val ? 'true' : 'false',
+                            'data-active': (settings.speedDisplayMode || 'latest') === val ? 'true' : 'false',
+                            onClick: () => { void savePatch({ speedDisplayMode: val }); },
+                          }, lbl),
+                        ),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.statusbarEnabled')),
+                        h('span', { className: 'dqs-hint' }, t('sec.statusbarEnabledHint')),
+                      ),
+                      h('label', { className: 'dqs-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          'aria-label': t('sec.statusbarEnabled'),
+                          checked: settings.statusbarEnabled,
+                          disabled: busy,
+                          onChange: (e) => { void savePatch({ statusbarEnabled: e.currentTarget.checked }); },
+                        }),
+                        h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.replaceNative')),
+                        h('span', { className: 'dqs-hint' }, t('sec.replaceNativeHint')),
+                      ),
+                      h('label', { className: 'dqs-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          'aria-label': t('sec.replaceNative'),
+                          checked: settings.replaceNativeStats,
+                          disabled: busy,
+                          onChange: (e) => { void savePatch({ replaceNativeStats: e.currentTarget.checked }); },
+                        }),
+                        h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.hideExtStats')),
+                        h('span', { className: 'dqs-hint' }, t('sec.hideExtStatsHint')),
+                      ),
+                      h('label', { className: 'dqs-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          'aria-label': t('sec.hideExtStats'),
+                          checked: settings.hideExternalStatsConfig,
+                          disabled: busy,
+                          onChange: (e) => { void savePatch({ hideExternalStatsConfig: e.currentTarget.checked }); },
+                        }),
+                        h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+
+                    // Dock items grid
+                    h('div', { className: 'dqs-row dqs-row-block' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.dockItems')),
+                        h('span', { className: 'dqs-hint' }, t('sec.dockItemsHint')),
+                        h('div', { className: 'dqs-check-grid' },
+                          ['speed', 'ttft', 'session', 'cache', 'counts', 'durations', 'today', 'total', 'tools'].map((k) =>
+                            h('label', { key: k, className: 'dqs-gear-item' },
+                              h('input', {
+                                type: 'checkbox',
+                                checked: Boolean(dockItems[k]),
+                                disabled: busy,
+                                onChange: (e) => { void savePatch({ dockItems: { ...dockItems, [k]: e.currentTarget.checked } }); },
+                              }),
+                              h('span', null, t(`item.${k}`)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // Template editor + variable chips (with onMouseDown preventDefault!)
+                    h('div', { className: 'dqs-row dqs-row-block' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.template')),
+                        h('span', { className: 'dqs-hint' }, t('sec.templateHint')),
+                        h('input', {
+                          ref: tplRef,
+                          type: 'text',
+                          className: 'dqs-input',
+                          'aria-label': t('sec.template'),
+                          value: tplDraft ?? settings.template,
+                          placeholder: t('sec.templatePlaceholder'),
+                          spellCheck: false,
+                          disabled: busy,
+                          onChange: (e) => setTplDraft(e.currentTarget.value),
+                          onBlur: () => { void commitTemplate(); },
+                          onKeyDown: (e) => { if (e.key === 'Enter') e.currentTarget.blur(); },
+                        }),
+                        h('div', { className: 'dqs-preset-row' },
+                          h('span', { className: 'dqs-hint' }, `${t('sec.presets')}:`),
+                          [
+                            ['default', t('preset.default')],
+                            ['zcode', t('preset.zcode')],
+                            ['compact', t('preset.compact')],
+                            ['perf', t('preset.perf')],
+                          ].map(([pk, plbl]) =>
+                            h('button', {
+                              key: pk,
+                              type: 'button',
+                              className: 'dqs-mini-btn',
+                              disabled: busy,
+                              onClick: () => {
+                                setTplDraft(null);
+                                void savePatch({ template: presets[pk] });
+                              },
+                            }, plbl),
+                          ),
+                        ),
+                        h('div', { className: 'dqs-var-chips' },
+                          TEMPLATE_VARS.map((v) =>
+                            h('button', {
+                              key: v,
+                              type: 'button',
+                              className: 'dqs-var-chip',
+                              title: t(`var.${v}`),
+                              disabled: busy,
+                              onMouseDown: (e) => e.preventDefault(),
+                              onClick: () => insertVar(v),
+                            }, `\${${v}}`),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.refreshInterval')),
+                      ),
+                      h('select', {
+                        className: 'dqs-select',
+                        'aria-label': t('sec.refreshInterval'),
+                        value: String(settings.refreshIntervalSec),
+                        disabled: busy,
+                        onChange: (e) => { void savePatch({ refreshIntervalSec: Number(e.currentTarget.value) }); },
+                      },
+                        ['60', '180', '300', '600', '900'].map((sec) =>
+                          h('option', { key: sec, value: sec }, t(`interval.${sec}`)),
+                        ),
+                      ),
+                    ),
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.hoverRefresh')),
+                        h('span', { className: 'dqs-hint' }, t('sec.hoverRefreshHint')),
+                      ),
+                      h('label', { className: 'dqs-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          'aria-label': t('sec.hoverRefresh'),
+                          checked: settings.hoverRefreshEnabled,
+                          disabled: busy,
+                          onChange: (e) => { void savePatch({ hoverRefreshEnabled: e.currentTarget.checked }); },
+                        }),
+                        h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.zcodeFallback')),
+                        h('span', { className: 'dqs-hint' }, t('sec.zcodeFallbackHint')),
+                      ),
+                      h('label', { className: 'dqs-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          'aria-label': t('sec.zcodeFallback'),
+                          checked: settings.zcodeCredentialsFallback,
+                          disabled: busy,
+                          onChange: (e) => { void savePatch({ zcodeCredentialsFallback: e.currentTarget.checked }); },
+                        }),
+                        h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.localDiscovery')),
+                        h('span', { className: 'dqs-hint' }, t('sec.localDiscoveryHint')),
+                      ),
+                      h('label', { className: 'dqs-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          'aria-label': t('sec.localDiscovery'),
+                          checked: settings.localCliAutoDiscovery,
+                          disabled: busy,
+                          onChange: (e) => { void savePatch({ localCliAutoDiscovery: e.currentTarget.checked }); },
+                        }),
+                        h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+                  )
+                : null,
+
+              /* ==================== TAB 2: PROVIDERS & ROUTING ==================== */
+              tab === 'providers'
+                ? h('div', { className: 'dqs-tab-panel', role: 'tabpanel' },
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.autoFollow')),
+                        h('span', { className: 'dqs-hint' }, t('sec.autoFollowHint')),
+                      ),
+                      h('label', { className: 'dqs-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          'aria-label': t('sec.autoFollow'),
+                          checked: settings.autoFollowModel,
+                          disabled: busy,
+                          onChange: (e) => { void savePatch({ autoFollowModel: e.currentTarget.checked }); },
+                        }),
+                        h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+                    !settings.autoFollowModel
+                      ? h('div', { className: 'dqs-row' },
+                          h('div', { className: 'dqs-copy' },
+                            h('span', { className: 'dqs-label' }, t('sec.pinnedAdapter')),
+                          ),
+                          h('select', {
+                            className: 'dqs-select',
+                            'aria-label': t('sec.pinnedAdapter'),
+                            value: settings.pinnedAdapterId || '',
+                            disabled: busy,
+                            onChange: (e) => { void savePatch({ pinnedAdapterId: e.currentTarget.value }); },
+                          },
+                            h('option', { value: '' }, '—'),
+                            state.adapters.map((a) => h('option', { key: a.id, value: a.id }, a.name)),
+                          ),
+                        )
+                      : null,
+
+                    h('div', { className: 'dqs-dsh-sync-banner' },
+                      h('div', { className: 'dqs-dsh-sync-title' },
+                        zhFlag
+                          ? `✓ 已全量对接 DSH「设置 → 模型」（支持全部 ${state.thirdPartyCatalogCount} 个内置第三方提供商 + 4 种自定义模型 API 协议）`
+                          : `✓ Synced with DSH Settings → Models (all ${state.thirdPartyCatalogCount} built-in third-party providers + all 4 custom API protocols)`,
+                      ),
+                      h('div', { className: 'dqs-hint' },
+                        zhFlag
+                          ? 'OpenAI Chat Completions · OpenAI Responses · Anthropic Messages · Google Gemini — 在 DSH 添加任意供应商或中转 API 后自动复用其地址与密钥（NewAPI / Sub2API / CPA 自动探测，纯推理接口展示实时用量）。'
+                          : 'OpenAI Chat Completions · OpenAI Responses · Anthropic Messages · Google Gemini — automatically reuses DSH Base URL & API key with relay auto-probing and local telemetry fallback.',
+                      ),
+                      state.dshConfiguredProviders.length > 0
+                        ? h('div', { className: 'dqs-dsh-sync-chips' },
+                            state.dshConfiguredProviders.map((dp) =>
+                              h('span', { key: dp.provider, className: 'dqs-badge dqs-badge-ready' },
+                                `${dp.displayName}${dp.api ? ` (${dp.api})` : ''}`,
+                              ),
+                            ),
+                          )
+                        : null,
+                    ),
+
+                    h('div', { className: 'dqs-prov-list' },
+                      state.adapters.map((a) => {
+                        const isExpanded = expandedProv === a.id;
+                        const testSnap = testResults[a.id];
+                        const tierText = t(`tier.${a.tier}`);
+                        return h('div', { key: a.id, className: 'dqs-prov-item', 'data-enabled': a.enabled ? 'true' : 'false' },
+                          h('div', { className: 'dqs-prov-head' },
+                            h('div', { className: 'dqs-prov-meta' },
+                              h('div', { className: 'dqs-prov-title-row' },
+                                h('span', { className: 'dqs-prov-name' }, a.name),
+                                h('span', { className: `dqs-badge dqs-badge-${a.tier}` }, tierText),
+                                a.hasCredential
+                                  ? h('span', { className: 'dqs-badge dqs-badge-ready' }, zhFlag ? '已就绪' : 'Ready')
+                                  : null,
+                              ),
+                              h('div', { className: 'dqs-hint' }, zhFlag ? a.description : a.descriptionEn),
+                              h('div', { className: 'dqs-prov-src' },
+                                `${t('prov.source')}: `,
+                                h('code', null, a.detectedSource || t('prov.noSource')),
+                              ),
+                            ),
+                            h('div', { className: 'dqs-prov-actions' },
+                              h('button', {
+                                type: 'button',
+                                className: 'dqs-mini-btn',
+                                disabled: testingId === a.id,
+                                onClick: () => { void runAdapterTest(a.id); },
+                              }, testingId === a.id ? t('prov.testing') : t('prov.test')),
+                              h('button', {
+                                type: 'button',
+                                className: 'dqs-mini-btn',
+                                onClick: () => setExpandedProv(isExpanded ? '' : a.id),
+                              }, isExpanded ? t('prov.close') : t('prov.config')),
+                              h('label', { className: 'dqs-toggle' },
+                                h('input', {
+                                  type: 'checkbox',
+                                  'aria-label': a.name,
+                                  checked: a.enabled,
+                                  disabled: busy,
+                                  onChange: (e) => { void toggleAdapterEnabled(a.id, e.currentTarget.checked); },
+                                }),
+                                h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                              ),
+                            ),
+                          ),
+
+                          testSnap
+                            ? h('div', { className: 'dqs-test-out', 'data-ok': (testSnap.status === 'ok' || testSnap.status === 'telemetry') ? 'true' : 'false' },
+                                testSnap.status === 'ok'
+                                  ? `✓ ${formatPlanHeadline(testSnap)} — ${formatCompactQuota(testSnap, settings.quotaDisplayMode, zhFlag) || 'OK'}`
+                                  : testSnap.status === 'telemetry'
+                                    ? `✓ ${formatPlanHeadline(testSnap)} — ${zhFlag ? '已连接（无公开余额接口，展示本机 DSH 实时用量）' : 'Connected (local DSH telemetry)'}`
+                                    : `⚠ [${testSnap.status}] ${zhFlag ? (testSnap.statusMessage || '') : (testSnap.statusMessageEn || testSnap.statusMessage || '')}`,
+                              )
+                            : null,
+
+                          isExpanded
+                            ? h('div', { className: 'dqs-prov-drawer' },
+                                a.credentialRef && a.credentialRef.startsWith('QUOTA_')
+                                  ? h('div', { className: 'dqs-field' },
+                                      h('label', { className: 'dqs-field-label' },
+                                        `${t('prov.apiKeyLabel')} (${a.credentialRef})`,
+                                        a.storedCredential?.configured
+                                          ? h('span', { className: 'dqs-tier-low' }, ` · ${t('prov.keySaved')} (${a.storedCredential.preview})`)
+                                          : null,
+                                      ),
+                                      h('div', { className: 'dqs-inline' },
+                                        h('input', {
+                                          type: 'password',
+                                          className: 'dqs-input',
+                                          value: keyDrafts[a.id] || '',
+                                          placeholder: t('prov.apiKeyPlaceholder'),
+                                          onChange: (e) => setKeyDrafts((p) => ({ ...p, [a.id]: e.currentTarget.value })),
+                                        }),
+                                        h('button', {
+                                          type: 'button',
+                                          className: 'dqs-mini-btn',
+                                          disabled: busy || !(keyDrafts[a.id] || '').trim(),
+                                          onClick: () => { void saveProviderKey(a, false); },
+                                        }, t('prov.saveKey')),
+                                        a.storedCredential?.configured
+                                          ? h('button', {
+                                              type: 'button',
+                                              className: 'dqs-mini-btn',
+                                              disabled: busy,
+                                              onClick: () => { void saveProviderKey(a, true); },
+                                            }, t('prov.clearKey'))
+                                          : null,
+                                      ),
+                                    )
+                                  : a.credentialRef
+                                    ? h('div', { className: 'dqs-hint' },
+                                        zhFlag
+                                          ? `凭据 ${a.credentialRef} 由 DSH「设置 → 模型」统一管理，插件只读复用。`
+                                          : `Credential ${a.credentialRef} is managed in DSH Settings → Models (read-only here).`,
+                                      )
+                                    : null,
+                                h('div', { className: 'dqs-field' },
+                                  h('label', { className: 'dqs-field-label' }, t('prov.baseUrlLabel')),
+                                  h('input', {
+                                    type: 'text',
+                                    className: 'dqs-input',
+                                    value: urlDrafts[a.id] ?? a.override?.baseUrl ?? '',
+                                    placeholder: 'https://...',
+                                    onChange: (e) => setUrlDrafts((p) => ({ ...p, [a.id]: e.currentTarget.value })),
+                                  }),
+                                ),
+                                h('div', { className: 'dqs-field' },
+                                  h('label', { className: 'dqs-field-label' }, t('prov.patternsLabel')),
+                                  h('input', {
+                                    type: 'text',
+                                    className: 'dqs-input',
+                                    value: patternDrafts[a.id] ?? (a.override?.modelPatterns || []).join(', '),
+                                    placeholder: t('prov.patternsPlaceholder'),
+                                    onChange: (e) => setPatternDrafts((p) => ({ ...p, [a.id]: e.currentTarget.value })),
+                                  }),
+                                ),
+                                h('div', { className: 'dqs-drawer-actions' },
+                                  h('button', {
+                                    type: 'button',
+                                    className: 'dqs-btn',
+                                    disabled: busy,
+                                    onClick: () => { void saveProviderOverride(a); },
+                                  }, t('prov.saveOverride')),
+                                ),
+                              )
+                            : null,
+                        );
+                      }),
+                    ),
+                  )
+                : null,
+
+              /* ==================== TAB 3: EXTENSIONS ==================== */
+              tab === 'extensions'
+                ? h('div', { className: 'dqs-tab-panel', role: 'tabpanel' },
+                    h('div', { className: 'dqs-row dqs-row-block' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('ext.customTitle')),
+                        h('span', { className: 'dqs-hint' }, t('ext.customHint')),
+                      ),
+                      (settings.customAdapters || []).length > 0
+                        ? h('div', { className: 'dqs-custom-list' },
+                            settings.customAdapters.map((c) =>
+                              h('div', { key: c.id, className: 'dqs-custom-row' },
+                                h('div', null,
+                                  h('strong', null, c.name),
+                                  h('span', { className: 'dqs-badge', style: { marginLeft: '6px' } }, c.protocol || 'auto'),
+                                  h('span', { className: 'dqs-hint' }, ` (${c.id}) · ${c.url}`),
+                                  c.matchPattern ? h('div', { className: 'dqs-hint' }, `regex: ${c.matchPattern}`) : null,
+                                ),
+                                h('button', {
+                                  type: 'button',
+                                  className: 'dqs-mini-btn',
+                                  disabled: busy,
+                                  onClick: () => { void removeCustomAdapter(c.id); },
+                                }, t('ext.remove')),
+                              ),
+                            ),
+                          )
+                        : null,
+
+                      // One-click relay protocol presets (NewAPI / Sub2API / CPA / Auto / Custom JSON)
+                      h('div', { className: 'dqs-preset-row' },
+                        h('span', { className: 'dqs-hint' }, zhFlag ? '快速填充模板:' : 'Relay presets:'),
+                        [
+                          {
+                            label: 'NewAPI / OneAPI',
+                            patch: { id: 'newapi', name: 'NewAPI', protocol: 'newapi', kind: 'balance', matchPattern: 'newapi|oneapi', url: 'https://your-newapi.example.com', authHeader: 'Authorization', authPrefix: 'Bearer ' },
+                          },
+                          {
+                            label: 'Sub2API',
+                            patch: { id: 'sub2api', name: 'Sub2API', protocol: 'sub2api', kind: 'plan', matchPattern: 'sub2api', url: 'https://your-sub2api.example.com', authHeader: 'Authorization', authPrefix: 'Bearer ' },
+                          },
+                          {
+                            label: 'CPA (CLIProxyAPI)',
+                            patch: { id: 'cpa', name: 'CLIProxyAPI (CPA)', protocol: 'cpa', kind: 'plan', matchPattern: 'cpa|cliproxy', url: 'http://127.0.0.1:8317', authHeader: 'Authorization', authPrefix: 'Bearer ' },
+                          },
+                          {
+                            label: zhFlag ? '自动探测中转' : 'Auto relay',
+                            patch: { id: 'relay', name: 'My Relay', protocol: 'auto', kind: 'balance', matchPattern: 'relay', url: 'https://api.example.com', authHeader: 'Authorization', authPrefix: 'Bearer ' },
+                          },
+                          {
+                            label: zhFlag ? '自定义 JSON' : 'Custom JSON',
+                            patch: { protocol: 'json', kind: 'plan' },
+                          },
+                        ].map((p) =>
+                          h('button', {
+                            key: p.label,
+                            type: 'button',
+                            className: 'dqs-mini-btn',
+                            disabled: busy,
+                            onClick: () => setCustomForm((prev) => ({ ...prev, ...p.patch })),
+                          }, `+ ${p.label}`),
+                        ),
+                      ),
+
+                      h('div', { className: 'dqs-form-grid' },
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '网关协议类型' : 'Gateway protocol'),
+                          h('select', {
+                            className: 'dqs-select',
+                            'aria-label': zhFlag ? '网关协议类型' : 'Gateway protocol',
+                            value: customForm.protocol,
+                            onChange: (e) => setCustomForm((p) => ({ ...p, protocol: e.currentTarget.value })),
+                          },
+                            h('option', { value: 'auto' }, zhFlag ? '自动探测 (NewAPI / Sub2API / CPA)' : 'Auto (NewAPI / Sub2API / CPA)'),
+                            h('option', { value: 'newapi' }, 'NewAPI / OneAPI'),
+                            h('option', { value: 'sub2api' }, 'Sub2API (/v1/usage)'),
+                            h('option', { value: 'cpa' }, 'CPA / CLIProxyAPI'),
+                            h('option', { value: 'json' }, zhFlag ? '自定义 JSON 路径' : 'Custom JSON paths'),
+                          ),
+                        ),
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '适配器 ID' : 'Adapter ID'),
+                          h('input', {
+                            type: 'text',
+                            className: 'dqs-input',
+                            placeholder: 'newapi / cpa / openrouter',
+                            value: customForm.id,
+                            onChange: (e) => setCustomForm((p) => ({ ...p, id: e.currentTarget.value })),
+                          }),
+                        ),
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '显示名称' : 'Display name'),
+                          h('input', {
+                            type: 'text',
+                            className: 'dqs-input',
+                            placeholder: 'My NewAPI / CPA',
+                            value: customForm.name,
+                            onChange: (e) => setCustomForm((p) => ({ ...p, name: e.currentTarget.value })),
+                          }),
+                        ),
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '模型/供应商匹配正则' : 'Model/provider regex'),
+                          h('input', {
+                            type: 'text',
+                            className: 'dqs-input',
+                            placeholder: 'newapi|cpa|my-provider',
+                            value: customForm.matchPattern,
+                            onChange: (e) => setCustomForm((p) => ({ ...p, matchPattern: e.currentTarget.value })),
+                          }),
+                        ),
+                        h('div', { className: 'dqs-field dqs-span-2' },
+                          h('label', { className: 'dqs-field-label' },
+                            customForm.protocol === 'json'
+                              ? (zhFlag ? '查询接口地址 (HTTPS/HTTP)' : 'Endpoint URL')
+                              : (zhFlag ? '中转站 Base URL（如 https://newapi.xxx.com 或 http://127.0.0.1:8317）' : 'Relay Base URL (e.g. https://newapi.example.com or http://127.0.0.1:8317)'),
+                          ),
+                          h('input', {
+                            type: 'text',
+                            className: 'dqs-input',
+                            placeholder: customForm.protocol === 'cpa' ? 'http://127.0.0.1:8317' : 'https://api.example.com',
+                            value: customForm.url,
+                            onChange: (e) => setCustomForm((p) => ({ ...p, url: e.currentTarget.value })),
+                          }),
+                        ),
+                        h('div', { className: 'dqs-field dqs-span-2' },
+                          h('label', { className: 'dqs-field-label' },
+                            customForm.protocol === 'cpa'
+                              ? (zhFlag ? 'Management Key / API Key（存入 DSH 凭据库，本地无鉴权可留空）' : 'Management key / API key (stored in DSH credentials; optional if local no-auth)')
+                              : (zhFlag ? 'API Key（sk-...，安全存入 DSH 凭据库）' : 'API key (sk-..., stored safely in DSH credentials)'),
+                          ),
+                          h('input', {
+                            type: 'password',
+                            className: 'dqs-input',
+                            placeholder: t('prov.apiKeyPlaceholder'),
+                            value: customForm.apiKey,
+                            onChange: (e) => setCustomForm((p) => ({ ...p, apiKey: e.currentTarget.value })),
+                          }),
+                        ),
+                        customForm.protocol === 'json'
+                          ? h(Fragment, null,
+                              h('div', { className: 'dqs-field' },
+                                h('label', { className: 'dqs-field-label' }, zhFlag ? '数据类型 / 方法' : 'Kind / Method'),
+                                h('div', { className: 'dqs-inline' },
+                                  h('select', {
+                                    className: 'dqs-select',
+                                    'aria-label': zhFlag ? '数据类型' : 'Kind',
+                                    value: customForm.kind,
+                                    onChange: (e) => setCustomForm((p) => ({ ...p, kind: e.currentTarget.value })),
+                                  },
+                                    h('option', { value: 'plan' }, zhFlag ? '套餐窗口' : 'Plan'),
+                                    h('option', { value: 'balance' }, zhFlag ? '余额型' : 'Balance'),
+                                  ),
+                                  h('select', {
+                                    className: 'dqs-select dqs-select-sm',
+                                    'aria-label': 'HTTP method',
+                                    value: customForm.method,
+                                    onChange: (e) => setCustomForm((p) => ({ ...p, method: e.currentTarget.value })),
+                                  },
+                                    h('option', { value: 'GET' }, 'GET'),
+                                    h('option', { value: 'POST' }, 'POST'),
+                                  ),
+                                ),
+                              ),
+                              h('div', { className: 'dqs-field' },
+                                h('label', { className: 'dqs-field-label' }, zhFlag ? '认证头 / 前缀' : 'Auth header / prefix'),
+                                h('div', { className: 'dqs-inline' },
+                                  h('input', {
+                                    type: 'text',
+                                    className: 'dqs-input',
+                                    value: customForm.authHeader,
+                                    onChange: (e) => setCustomForm((p) => ({ ...p, authHeader: e.currentTarget.value })),
+                                  }),
+                                  h('input', {
+                                    type: 'text',
+                                    className: 'dqs-input',
+                                    value: customForm.authPrefix,
+                                    onChange: (e) => setCustomForm((p) => ({ ...p, authPrefix: e.currentTarget.value })),
+                                  }),
+                                ),
+                              ),
+                              customForm.kind === 'plan'
+                                ? h(Fragment, null,
+                                    h('div', { className: 'dqs-field' },
+                                      h('label', { className: 'dqs-field-label' }, zhFlag ? '5小时已用% 路径' : '5h used % path'),
+                                      h('input', {
+                                        type: 'text',
+                                        className: 'dqs-input',
+                                        placeholder: 'data.five_hour',
+                                        value: customForm.fiveHourUsed,
+                                        onChange: (e) => setCustomForm((p) => ({ ...p, fiveHourUsed: e.currentTarget.value })),
+                                      }),
+                                    ),
+                                    h('div', { className: 'dqs-field' },
+                                      h('label', { className: 'dqs-field-label' }, zhFlag ? '5小时余量% 路径（可选）' : '5h remaining % path'),
+                                      h('input', {
+                                        type: 'text',
+                                        className: 'dqs-input',
+                                        placeholder: 'data.five_hour_remaining',
+                                        value: customForm.fiveHourRemain,
+                                        onChange: (e) => setCustomForm((p) => ({ ...p, fiveHourRemain: e.currentTarget.value })),
+                                      }),
+                                    ),
+                                    h('div', { className: 'dqs-field' },
+                                      h('label', { className: 'dqs-field-label' }, zhFlag ? '本周已用% 路径' : 'Weekly used % path'),
+                                      h('input', {
+                                        type: 'text',
+                                        className: 'dqs-input',
+                                        placeholder: 'data.weekly',
+                                        value: customForm.weeklyUsed,
+                                        onChange: (e) => setCustomForm((p) => ({ ...p, weeklyUsed: e.currentTarget.value })),
+                                      }),
+                                    ),
+                                    h('div', { className: 'dqs-field' },
+                                      h('label', { className: 'dqs-field-label' }, zhFlag ? '套餐名称路径（可选）' : 'Plan name path'),
+                                      h('input', {
+                                        type: 'text',
+                                        className: 'dqs-input',
+                                        placeholder: 'data.plan_name',
+                                        value: customForm.planName,
+                                        onChange: (e) => setCustomForm((p) => ({ ...p, planName: e.currentTarget.value })),
+                                      }),
+                                    ),
+                                  )
+                                : h(Fragment, null,
+                                    h('div', { className: 'dqs-field' },
+                                      h('label', { className: 'dqs-field-label' }, zhFlag ? '余额 JSON 路径' : 'Balance JSON path'),
+                                      h('input', {
+                                        type: 'text',
+                                        className: 'dqs-input',
+                                        placeholder: 'data.total_credits',
+                                        value: customForm.balance,
+                                        onChange: (e) => setCustomForm((p) => ({ ...p, balance: e.currentTarget.value })),
+                                      }),
+                                    ),
+                                    h('div', { className: 'dqs-field' },
+                                      h('label', { className: 'dqs-field-label' }, zhFlag ? '币种路径（默认 USD）' : 'Currency path (default USD)'),
+                                      h('input', {
+                                        type: 'text',
+                                        className: 'dqs-input',
+                                        placeholder: 'data.currency',
+                                        value: customForm.currency,
+                                        onChange: (e) => setCustomForm((p) => ({ ...p, currency: e.currentTarget.value })),
+                                      }),
+                                    ),
+                                  ),
+                            )
+                          : null,
+                      ),
+                      h('div', { className: 'dqs-drawer-actions' },
+                        h('button', {
+                          type: 'button',
+                          className: 'dqs-btn',
+                          disabled: busy,
+                          onClick: () => { void addCustomAdapter(); },
+                        }, t('ext.addCustom')),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row dqs-row-block' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('ext.dropinTitle')),
+                        h('span', { className: 'dqs-hint' }, t('ext.dropinHint')),
+                        state.dropinDir ? h('code', { className: 'dqs-code-line' }, state.dropinDir) : null,
+                        state.dropinErrors.length > 0
+                          ? h('div', { className: 'dqs-test-out', 'data-ok': 'false' },
+                              state.dropinErrors.map((e) => `${e.file}: ${e.error}`).join(' ; '),
+                            )
+                          : null,
+                      ),
+                      h('div', { className: 'dqs-drawer-actions' },
+                        h('button', {
+                          type: 'button',
+                          className: 'dqs-btn',
+                          disabled: busy,
+                          onClick: async () => {
+                            setBusy(true);
+                            try {
+                              await store.reloadDropins();
+                              setNotice({ kind: 'success', text: t('msg.reloaded') });
+                            } catch (err) {
+                              setNotice({ kind: 'error', text: err?.message || String(err) });
+                            } finally {
+                              setBusy(false);
+                            }
+                          },
+                        }, t('ext.reloadDropin')),
+                      ),
+                    ),
+                  )
+                : null,
+
+              h('div', { className: 'dqs-footer' },
+                h('span', {
+                  className: 'dqs-status',
+                  'data-kind': notice?.kind || '',
+                  role: notice?.kind === 'error' ? 'alert' : 'status',
+                  'aria-live': notice?.kind === 'error' ? 'assertive' : 'polite',
+                }, notice?.text || ''),
+                h('button', {
+                  type: 'button',
+                  className: 'dqs-btn',
+                  disabled: busy,
+                  onClick: async () => {
+                    setBusy(true);
+                    setNotice(null);
+                    setTplDraft(null);
+                    try {
+                      await store.resetSettings();
+                      setNotice({ kind: 'success', text: t('msg.resetDone') });
+                    } catch (err) {
+                      setNotice({ kind: 'error', text: err?.message || String(err) });
+                    } finally {
+                      setBusy(false);
+                    }
+                  },
+                }, t('btn.reset')),
+              ),
+            )
+          : null,
+      );
+    }
+
+    /* =========================================================================
+     * Theme-Adaptive Styles (Pure DSH --dsw-* tokens + accessible focus rings)
+     * ======================================================================= */
+    const CSS = `
+.dqs-tier-low{color:var(--dsw-alias-state-success-primary)}
+.dqs-tier-mid{color:var(--dsw-alias-state-warn-primary)}
+.dqs-tier-high{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-error))}
+.dqs-tier-neutral{color:var(--dsw-alias-label-secondary)}
+.dqs-bg-low{background:var(--dsw-alias-state-success-primary)}
+.dqs-bg-mid{background:var(--dsw-alias-state-warn-primary)}
+.dqs-bg-high{background:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-error))}
+.dqs-bg-brand{background:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary))}
+.dqs-bg-neutral{background:var(--dsw-alias-label-tertiary)}
+.dqs-strong{font-weight:600}
+.dqs-muted{color:var(--dsw-alias-label-tertiary)}
+.dqs-trunc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dqs-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* Shared focus ring across all plugin interactive controls */
+.dqs-chip:focus-visible,.dqs-dock-btn:focus-visible,.dqs-card-header:focus-visible,
+.dqs-tab:focus-visible,.dqs-seg-btn:focus-visible,.dqs-pop-refresh:focus-visible,
+.dqs-pop-close:focus-visible,.dqs-mini-btn:focus-visible,.dqs-btn:focus-visible,
+.dqs-var-chip:focus-visible,.dqs-an-view-btn:focus-visible,.dqs-model-pill:focus-visible,
+.dqs-input:focus-visible,.dqs-select:focus-visible,.dqs-pop-select:focus-visible,
+.dqs-toggle input:focus-visible+.dqs-switch,.dqs-gear-item input:focus-visible{
+  outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px;
+}
+
+/* Quota chip — borderless transparent resting chrome matching DSH ModelSelect */
+.dqs-chip{
+  display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;
+  height:28px;max-width:260px;padding:0 8px;border:none;
+  border-radius:var(--dsw-radius-sm,8px);overflow:hidden;
+  background:transparent;
+  color:var(--dsw-alias-label-secondary);font:inherit;font-size:12.5px;font-weight:500;
+  line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;
+  transition:background .15s;
+}
+.dqs-chip.dqs-chip-dock{height:22px;padding:0 6px;font-size:11.5px}
+.dqs-chip:hover,.dqs-chip[aria-expanded="true"]{
+  background:var(--dsw-alias-interactive-bg-hover);
+}
+.dqs-chip-sep{color:var(--dsw-alias-separator-primary);font-weight:400;margin:0 1px}
+.dqs-chip-muted{color:var(--dsw-alias-label-tertiary);font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.dqs-spin{
+  width:10px;height:10px;border-radius:50%;
+  border:1.5px solid var(--dsw-alias-border-l1);
+  border-top-color:var(--dsw-alias-brand-primary);
+  animation:dqs-rot .75s linear infinite;flex:none;
+}
+@keyframes dqs-rot{to{transform:rotate(360deg)}}
+
+/* Portal Popover base */
+.dqs-popover,.dqs-analytics-pop{
+  position:fixed;z-index:1200;box-sizing:border-box;
+  max-height:calc(100vh - 24px);overflow-y:auto;
+  border-radius:var(--dsw-radius-lg,14px);
+  border:1px solid var(--dsw-alias-border-l1);
+  background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));
+  backdrop-filter:var(--dsw-menu-backdrop-filter,none);
+  box-shadow:var(--dsw-elevation-prominent,var(--dsw-shadow-lv3));
+  color:var(--dsw-alias-label-primary);
+  font-family:var(--dsw-font-family,inherit);font-size:12.5px;line-height:1.5;
+  font-variant-numeric:tabular-nums;outline:none;
+}
+.dqs-popover{padding:14px 16px 12px}
+.dqs-analytics-pop{padding:14px 16px 14px}
+.dqs-pop-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.dqs-pop-head-right{display:flex;align-items:center;gap:6px;flex:none}
+.dqs-pop-title{font-size:13.5px;font-weight:700;color:var(--dsw-alias-label-primary);line-height:1.4}
+.dqs-pop-source{
+  flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);
+  padding:1px 6px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-bg-layer-3,transparent);
+}
+.dqs-pop-preview-tag{
+  color:var(--dsw-alias-state-warn-primary);
+  border-color:var(--dsw-alias-state-warn-primary);
+}
+.dqs-pop-close{
+  appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);
+  width:22px;height:22px;border-radius:6px;font-size:16px;line-height:1;
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+}
+.dqs-pop-close:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dqs-pop-grid{
+  display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:12px;row-gap:8px;
+  align-items:start;
+}
+.dqs-pop-label{color:var(--dsw-alias-label-tertiary);font-size:12.5px;line-height:1.5;white-space:nowrap}
+.dqs-pop-val{color:var(--dsw-alias-label-primary);min-width:0}
+.dqs-pop-val-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px}
+.dqs-pop-bar-row{display:flex;align-items:center;gap:8px;margin-top:4px}
+.dqs-bar-track{flex:1;height:4px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);overflow:hidden}
+.dqs-bar-fill{height:100%;border-radius:999px;transition:width .2s ease}
+.dqs-pop-counts{font-size:11px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.dqs-model-strong{font-weight:700;color:var(--dsw-alias-label-primary)}
+.dqs-pop-notice{
+  padding:8px 10px;border-radius:8px;
+  background:var(--dsw-alias-interactive-bg-hover);
+  color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;
+}
+.dqs-pop-notice[data-status="auth_failed"]{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-error))}
+.dqs-pop-notice-sub{margin-top:4px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
+.dqs-pop-controls{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  margin-top:11px;padding-top:9px;border-top:1px solid var(--dsw-alias-border-l2);
+}
+.dqs-seg{
+  display:inline-flex;border:1px solid var(--dsw-alias-border-l2);
+  border-radius:7px;overflow:hidden;background:var(--dsw-alias-bg-layer-1,transparent);
+}
+.dqs-seg-btn{
+  appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);
+  font:inherit;font-size:11.5px;padding:3px 8px;cursor:pointer;line-height:1.3;white-space:nowrap;
+}
+.dqs-seg-btn[data-active="true"]{
+  background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);font-weight:600;
+}
+.dqs-pop-select{
+  flex:1;min-width:110px;max-width:195px;height:24px;padding:0 6px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:7px;
+  background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);
+  font:inherit;font-size:11.5px;cursor:pointer;
+}
+.dqs-pop-select option,.dqs-select option{
+  background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);
+}
+.dqs-pop-refresh{
+  appearance:none;height:24px;padding:0 9px;border:1px solid var(--dsw-alias-border-l2);
+  border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);
+  font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;
+}
+.dqs-pop-refresh:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dqs-pop-refresh:disabled{opacity:.5;cursor:default}
+.dqs-pop-footer{
+  margin-top:9px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l2);
+  color:var(--dsw-alias-label-tertiary);font-size:11.5px;line-height:1.5;
+}
+.dqs-pop-updated{margin-bottom:3px}
+.dqs-pop-note{opacity:.92}
+
+/* Uncluttered, clickable Dock Statusbar */
+.dqs-dock-wrap{
+  display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:center;
+  gap:2px 3px;min-width:0;max-width:100%;
+  font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1.5px);
+  line-height:calc(19px + var(--dsh-content-font-delta-secondary,0px));
+  font-variant-numeric:tabular-nums;
+}
+.dqs-dock-btn{
+  appearance:none;border:0;background:transparent;border-radius:var(--dsw-radius-sm,6px);
+  padding:1px 5px;display:inline-flex;align-items:center;gap:3px;min-width:0;
+  color:var(--dsw-alias-label-tertiary);font:inherit;line-height:inherit;
+  white-space:nowrap;cursor:pointer;transition:background .12s,color .12s;
+}
+.dqs-dock-btn:hover,.dqs-dock-btn[aria-expanded="true"]{
+  background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);
+}
+.dqs-dock-tpl{max-width:100%;overflow:hidden}
+.dqs-dock-text{
+  display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.dqs-dock-icon{font-size:11px;opacity:.85}
+.dqs-dock-dot{opacity:.55;margin:0 1px}
+.dqs-dock-sep{color:var(--dsw-alias-separator-primary);margin:0 1px;user-select:none;opacity:.65}
+.dqs-dock-gear{padding:1px 4px;font-size:12px}
+
+/* Interactive Analytics Dashboard Popover */
+.dqs-an-header{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+  gap:8px;padding-bottom:10px;border-bottom:1px solid var(--dsw-alias-border-l2);
+}
+.dqs-an-views{display:flex;align-items:center;gap:4px}
+.dqs-an-view-btn{
+  appearance:none;border:1px solid transparent;border-radius:8px;background:transparent;
+  color:var(--dsw-alias-label-tertiary);font:inherit;font-size:13px;font-weight:600;
+  padding:4px 10px;cursor:pointer;white-space:nowrap;
+}
+.dqs-an-view-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dqs-an-view-btn[data-active="true"]{
+  background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2);
+  color:var(--dsw-alias-label-primary);
+}
+.dqs-an-filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dqs-an-flabel{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
+.dqs-an-modelbar{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:8px 0;border-bottom:1px solid var(--dsw-alias-border-l2);
+}
+.dqs-an-pills{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1;min-width:0}
+.dqs-model-pill{
+  appearance:none;display:inline-flex;align-items:center;gap:5px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:999px;
+  background:var(--dsw-alias-bg-layer-3,transparent);color:var(--dsw-alias-label-primary);
+  font:inherit;font-size:11.5px;padding:2px 9px;cursor:pointer;
+}
+.dqs-model-pill[data-active="false"]{opacity:.42}
+.dqs-dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.dqs-an-selected{font-size:11.5px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.dqs-an-split{
+  display:grid;grid-template-columns:230px minmax(0,1fr);gap:12px;margin-top:12px;
+}
+@media (max-width:680px){.dqs-an-split{grid-template-columns:1fr}}
+.dqs-an-left,.dqs-an-right{
+  border:1px solid var(--dsw-alias-border-l2);border-radius:12px;
+  background:var(--dsw-alias-bg-layer-3,transparent);padding:12px;min-width:0;
+}
+.dqs-an-left{display:flex;flex-direction:column}
+.dqs-an-subhead{font-size:12px;color:var(--dsw-alias-label-secondary);font-weight:600}
+.dqs-an-subline{font-size:11.5px;margin-top:4px}
+.dqs-an-hero{font-size:30px;font-weight:700;line-height:1.15;margin-top:6px;letter-spacing:-0.02em}
+.dqs-an-hero-unit{font-size:15px;font-weight:600}
+.dqs-tier-pill{
+  display:inline-flex;align-self:flex-start;margin-top:6px;padding:2px 9px;
+  border-radius:999px;border:1px solid currentColor;font-size:11px;font-weight:600;
+}
+.dqs-an-sec-lbl{font-size:11.5px;color:var(--dsw-alias-label-tertiary);margin-top:12px;margin-bottom:5px}
+.dqs-stack-bar{display:flex;gap:1px;height:6px;border-radius:999px;overflow:hidden;background:var(--dsw-alias-interactive-bg-hover)}
+.dqs-stack-seg{height:100%}
+.dqs-an-table{display:flex;flex-direction:column;gap:5px;margin-top:8px;font-size:11.5px}
+.dqs-an-tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center}
+.dqs-an-tr4{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:10px;align-items:center}
+.dqs-an-th{color:var(--dsw-alias-label-tertiary);font-size:11px;padding-bottom:2px;border-bottom:1px solid var(--dsw-alias-border-l2)}
+.dqs-an-mname{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.dqs-kpi-strip{
+  margin-top:auto;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l2);
+  display:grid;grid-template-columns:repeat(3,1fr);gap:6px;
+}
+.dqs-kpi{display:flex;flex-direction:column;gap:2px}
+.dqs-kpi-lbl{font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.dqs-kpi-val{font-size:14px;font-weight:700}
+.dqs-an-right-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.dqs-an-rtitle{font-size:13px;font-weight:700;color:var(--dsw-alias-label-primary)}
+.dqs-an-rctrls{display:flex;align-items:center;gap:6px}
+.dqs-month-nav{display:inline-flex;align-items:center;gap:5px}
+.dqs-month-lbl{font-size:12px;font-weight:600;min-width:74px;text-align:center}
+
+/* Calendar Heatmap */
+.dqs-cal-weekdays{
+  display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:5px;
+  text-align:center;font-size:11px;color:var(--dsw-alias-label-tertiary);
+}
+.dqs-cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.dqs-cal-pad{min-height:54px}
+.dqs-cal-cell{
+  box-sizing:border-box;min-height:54px;padding:4px 5px;border-radius:8px;
+  border:1px solid var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-bg-layer-1,transparent);
+  display:flex;flex-direction:column;justify-content:space-between;
+}
+.dqs-cal-empty{opacity:.55}
+.dqs-cal-low{border-color:var(--dsw-alias-state-success-primary);background:var(--dsw-alias-state-success-tertiary,var(--dsw-alias-interactive-bg-hover))}
+.dqs-cal-mid{border-color:var(--dsw-alias-state-warn-primary);background:var(--dsw-alias-state-warn-tertiary,var(--dsw-alias-interactive-bg-hover))}
+.dqs-cal-high{border-color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-error));background:var(--dsw-alias-interactive-bg-hover-danger,var(--dsw-alias-interactive-bg-hover))}
+.dqs-cal-today{box-shadow:inset 0 0 0 1px var(--dsw-alias-brand-primary)}
+.dqs-cal-top{display:flex;align-items:center;justify-content:space-between;gap:2px}
+.dqs-cal-day{font-size:10.5px;color:var(--dsw-alias-label-tertiary);line-height:1}
+.dqs-cal-dots{display:inline-flex;gap:2px}
+.dqs-cal-dots .dqs-dot{width:5px;height:5px}
+.dqs-cal-speed{font-size:13px;font-weight:700;text-align:right;color:var(--dsw-alias-label-primary);line-height:1.15}
+.dqs-cal-tok{font-size:10px;text-align:right;color:var(--dsw-alias-label-tertiary);line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Trend & Daily Bar Charts */
+.dqs-trend-chart,.dqs-daily-bars{
+  display:flex;align-items:flex-end;gap:5px;height:175px;padding-top:16px;overflow-x:auto;
+}
+.dqs-daily-bars{height:125px;margin-top:12px;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l2)}
+.dqs-trend-col{
+  flex:1;min-width:22px;height:100%;display:flex;flex-direction:column;
+  align-items:center;justify-content:flex-end;gap:3px;
+}
+.dqs-trend-val{font-size:9.5px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.dqs-trend-bar-bg{
+  width:100%;max-width:24px;flex:1;display:flex;align-items:flex-end;
+  border-radius:4px;background:var(--dsw-alias-interactive-bg-hover);overflow:hidden;
+}
+.dqs-trend-bar{width:100%;border-radius:4px 4px 0 0;transition:height .2s ease}
+.dqs-trend-lbl{font-size:9.5px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.dqs-tok-grid{margin-top:12px}
+.dqs-tool-badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.dqs-tool-list{display:flex;flex-direction:column;gap:8px}
+.dqs-tool-row{display:flex;flex-direction:column;gap:4px}
+.dqs-tool-row-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
+.dqs-tool-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--dsw-alias-label-primary)}
+.dqs-tool-meta{white-space:nowrap;font-size:11.5px}
+.dqs-empty,.dqs-empty-sm{padding:28px 12px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:12px}
+.dqs-empty-sm{padding:12px 4px}
+
+/* Quick Gear Popover */
+.dqs-gear-list{display:flex;flex-direction:column;gap:7px;margin-bottom:10px}
+.dqs-gear-item{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--dsw-alias-label-primary);cursor:pointer}
+.dqs-gear-sep{height:1px;background:var(--dsw-alias-border-l2);margin:3px 0}
+.dqs-gear-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dqs-check-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 12px;margin-top:6px}
+
+/* Settings Card */
+.dqs-card{
+  box-sizing:border-box;width:100%;list-style:none;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:12px;
+  background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);
+  transition:border-color .16s,background .16s;
+}
+.dqs-card:hover,.dqs-card[data-open="true"]{border-color:var(--dsw-alias-label-dimmed)}
+.dqs-card[data-open="true"]{background:var(--dsw-alias-bg-layer-2)}
+.dqs-card-header{
+  appearance:none;box-sizing:border-box;width:100%;border:0;border-radius:12px;
+  background:transparent;color:inherit;display:flex;align-items:center;gap:12px;
+  padding:14px 16px;text-align:left;font:inherit;cursor:pointer;
+}
+.dqs-card-heading{display:flex;min-width:0;flex:1;flex-direction:column;gap:4px}
+.dqs-card-title{font-size:15px;line-height:1.4;font-weight:600}
+.dqs-card-desc{color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:1.5}
+.dqs-chevron{width:16px;height:16px;color:var(--dsw-alias-label-tertiary);flex:none;transition:transform .16s}
+.dqs-card[data-open="true"] .dqs-chevron{transform:rotate(180deg)}
+.dqs-card-body{border-top:1px solid var(--dsw-alias-border-l2);margin:0 16px;padding:10px 0 10px}
+.dqs-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;border-bottom:1px solid var(--dsw-alias-border-l2);padding-bottom:8px}
+.dqs-tab{
+  appearance:none;border:1px solid transparent;border-radius:8px;background:transparent;
+  color:var(--dsw-alias-label-tertiary);font:inherit;font-size:13px;font-weight:500;
+  padding:5px 12px;cursor:pointer;
+}
+.dqs-tab:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
+.dqs-tab[data-active="true"]{
+  color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover);
+  border-color:var(--dsw-alias-border-l2);font-weight:600;
+}
+.dqs-row{display:flex;align-items:center;gap:14px;padding:10px 0}
+.dqs-row+.dqs-row{border-top:1px solid var(--dsw-alias-border-l2)}
+.dqs-row-block{display:block}
+.dqs-copy{display:flex;min-width:0;flex:1;flex-direction:column;gap:3px}
+.dqs-label{font-size:13px;line-height:1.5;font-weight:500}
+.dqs-hint{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:1.45}
+.dqs-toggle{position:relative;display:inline-flex;flex:none;cursor:pointer}
+.dqs-toggle input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.dqs-switch{
+  box-sizing:border-box;width:34px;height:20px;border-radius:999px;
+  background:var(--dsw-alias-border-l1);padding:2px;transition:background .16s;
+}
+.dqs-switch::after{
+  content:'';display:block;width:16px;height:16px;border-radius:50%;
+  background:var(--dsw-alias-bg-layer-1);box-shadow:var(--dsw-shadow-lv1);transition:transform .16s;
+}
+.dqs-toggle input:checked+.dqs-switch{background:var(--dsw-alias-brand-primary)}
+.dqs-toggle input:checked+.dqs-switch::after{transform:translateX(14px)}
+.dqs-input,.dqs-select{
+  box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;
+  background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);
+  font:inherit;font-size:12.5px;line-height:1.5;padding:6px 9px;
+}
+.dqs-input{width:100%}
+.dqs-select{min-width:130px;cursor:pointer}
+.dqs-select-sm{min-width:74px}
+.dqs-preset-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:8px}
+.dqs-var-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.dqs-var-chip{
+  appearance:none;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;
+  background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+  padding:4px 9px;cursor:pointer;line-height:1;
+}
+.dqs-var-chip:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary)}
+.dqs-mini-btn,.dqs-btn{
+  appearance:none;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;
+  background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer;
+}
+.dqs-mini-btn{font-size:11.5px;padding:3px 9px;line-height:1.4;white-space:nowrap}
+.dqs-btn{font-size:12.5px;padding:5px 13px;line-height:1.45}
+.dqs-mini-btn:hover:not(:disabled),.dqs-btn:hover:not(:disabled){
+  background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);
+}
+.dqs-mini-btn:disabled,.dqs-btn:disabled{opacity:.45;cursor:default}
+
+/* Providers list */
+.dqs-dsh-sync-banner{
+  margin-top:8px;padding:10px 12px;border-radius:10px;
+  border:1px solid var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-interactive-bg-hover);
+  display:flex;flex-direction:column;gap:5px;
+}
+.dqs-dsh-sync-title{font-size:12.5px;font-weight:600;color:var(--dsw-alias-state-success-primary)}
+.dqs-dsh-sync-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
+.dqs-prov-list{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.dqs-prov-item{
+  border:1px solid var(--dsw-alias-border-l2);border-radius:10px;
+  background:var(--dsw-alias-bg-layer-3);padding:10px 12px;
+}
+.dqs-prov-item[data-enabled="false"]{opacity:.62}
+.dqs-prov-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.dqs-prov-meta{display:flex;flex-direction:column;gap:3px;min-width:180px;flex:1}
+.dqs-prov-title-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dqs-prov-name{font-size:13.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
+.dqs-prov-src{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
+.dqs-prov-src code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}
+.dqs-prov-actions{display:flex;align-items:center;gap:6px;flex:none}
+.dqs-badge{
+  font-size:10.5px;line-height:1.2;padding:2px 6px;border-radius:999px;
+  border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary);
+}
+.dqs-badge-verified,.dqs-badge-official,.dqs-badge-ready{
+  color:var(--dsw-alias-state-success-primary);
+  border-color:var(--dsw-alias-state-success-primary);
+}
+.dqs-prov-drawer{
+  margin-top:10px;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l2);
+  display:flex;flex-direction:column;gap:8px;
+}
+.dqs-field{display:flex;flex-direction:column;gap:4px}
+.dqs-field-label{font-size:12px;color:var(--dsw-alias-label-secondary);font-weight:500}
+.dqs-inline{display:flex;align-items:center;gap:6px}
+.dqs-drawer-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+.dqs-test-out{
+  margin-top:8px;padding:6px 9px;border-radius:7px;font-size:12px;
+  background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);
+}
+.dqs-test-out[data-ok="true"]{color:var(--dsw-alias-state-success-primary)}
+.dqs-test-out[data-ok="false"]{color:var(--dsw-alias-state-warn-primary)}
+.dqs-custom-list{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.dqs-custom-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;font-size:12.5px;
+}
+.dqs-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-top:10px}
+.dqs-span-2{grid-column:1 / -1}
+.dqs-code-line{
+  display:inline-block;margin-top:6px;padding:4px 8px;border-radius:6px;
+  background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;word-break:break-all;
+}
+.dqs-footer{
+  margin-top:10px;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l2);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+}
+.dqs-status{font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.dqs-status[data-kind="success"]{color:var(--dsw-alias-state-success-primary)}
+.dqs-status[data-kind="error"]{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-error))}
+`;
+
+    function installStyles() {
+      document.querySelector(`style[data-plugin-css="${STYLE_ID}"]`)?.remove();
+      const tag = document.createElement('style');
+      tag.dataset.plugin = PLUGIN_ID;
+      tag.dataset.pluginCss = STYLE_ID;
+      tag.textContent = CSS;
+      document.head.append(tag);
+      return () => tag.remove();
+    }
+
+    /* =========================================================================
+     * Cordis Client Plugin Activation
+     * ======================================================================= */
+    return {
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        ctx.effect(installStyles, 'dsh-quota-statusbar: styles');
+        ctx.effect(() => ctx.locale.register(LOCALE_NS, { zh, en }), 'dsh-quota-statusbar: locale');
+
+        const store = new ClientQuotaStore();
+        ctx.effect(() => store.start(), 'dsh-quota-statusbar: store-poll');
+
+        const getModelDirectories = () => {
+          try { return ctx.get?.('modelDirectories'); } catch { return undefined; }
+        };
+
+        // 1. Settings Card in Settings → Plugins
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config',
+          key: PLUGIN_ID,
+          locale: LOCALE_NS,
+          inject: () => ({ store }),
+        }, BundleConfigCard));
+
+        // 2. Quota Chip in Composer Right Toolbar (beside model selector)
+        ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+          name: 'conversation.input.right',
+          id: 'quota-chip',
+          order: 0,
+          locale: LOCALE_NS,
+          inject: () => ({ store, modelDirectories: getModelDirectories(), placement: 'composer' }),
+        }, QuotaChip));
+
+        // 3. Uncluttered Interactive Statusbar (and optional dock Quota Chip)
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'quota-statusbar',
+          order: 2,
+          locale: LOCALE_NS,
+          inject: () => ({ store, modelDirectories: getModelDirectories() }),
+        }, DockStatusbar));
+
+        // 4. Shadow DSH native activity/usage (priority 0) and optionally co-installed
+        //    dsh-statusbar-config stats (priority -1) independently with priority -10.
+        ctx.effect(() => {
+          let shadowDisposers = [];
+          let activeKey = '';
+          const syncShadow = () => {
+            const s = store.getSnapshot().settings;
+            const wantNative = Boolean(s.enabled && s.statusbarEnabled && s.replaceNativeStats);
+            const wantExt = Boolean(s.enabled && s.statusbarEnabled && s.hideExternalStatsConfig);
+            const nextKey = `${wantNative}|${wantExt}`;
+            if (nextKey === activeKey) return;
+            for (const d of shadowDisposers) { try { d(); } catch {} }
+            shadowDisposers = [];
+            activeKey = nextKey;
+            if (wantNative) {
+              shadowDisposers.push(
+                ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+                  name: 'conversation.composer.dock',
+                  id: 'activity',
+                  order: 0,
+                  priority: -10,
+                }, ShadowedNativePill)),
+                ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+                  name: 'conversation.composer.dock',
+                  id: 'usage',
+                  order: 1,
+                  priority: -10,
+                }, ShadowedNativePill)),
+              );
+            }
+            if (wantExt) {
+              shadowDisposers.push(
+                ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+                  name: 'conversation.composer.dock',
+                  id: 'stats',
+                  order: 0,
+                  priority: -10,
+                }, ShadowedNativePill)),
+              );
+            }
+          };
+          syncShadow();
+          const unsub = store.subscribe(syncShadow);
+          return () => {
+            unsub();
+            for (const d of shadowDisposers) { try { d(); } catch {} }
+          };
+        }, 'dsh-quota-statusbar: native-stats-shadow');
+      },
+    };
+  },
+});
