@@ -6,7 +6,7 @@
 
 DeepSeek Harness（DSH）综合用量额度与交互状态栏插件。
 
-A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected model next to the model picker, a live generation-speed estimate, clickable Speed / Token / Tool dashboards and a template status bar — for ZCode / BigModel, DeepSeek, OpenAI Codex, Anthropic Claude, Google Antigravity, GitHub Copilot, Gemini, MiniMax, Kimi, OpenRouter, all 42 DSH providers and NewAPI / Sub2API / CPA relays.
+A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected model next to the model picker, a live generation-speed estimate, clickable Speed / Token / Tool dashboards and a template status bar — with quota adapters for ZCode / BigModel, DeepSeek, OpenAI Codex, Anthropic Claude, Google Antigravity, GitHub Copilot, Gemini, MiniMax, Kimi, OpenRouter and more, automatic routing for all 42 DSH providers (local usage statistics where no public quota API exists), and NewAPI / Sub2API / CPA relays.
 
 > **参考致谢**：本插件在状态栏模板语法与交互设计上参考了 [`MannixHu/dsh-statusbar-config`](https://github.com/MannixHu/dsh-statusbar-config) 与 [`zcode-token-usage-statusbar`](https://github.com/xhwxt/zcode-token-usage-statusbar)（及 [`ByteRax/zcode-token-usage-statusbar`](https://github.com/ByteRax/zcode-token-usage-statusbar)），针对 DeepSeek Harness 0.2.x 原生 Cordis 架构全新实现，零外部运行依赖。
 
@@ -43,7 +43,7 @@ A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected m
 
 **连接哪些外部服务**
 - 各供应商的官方额度 / 余额接口（只携带你自己的 Key）；配置了代理或自定义 HTTP 适配器时，还会连接你填写的地址。
-- Antigravity 的访问令牌过期时会调用 `oauth2.googleapis.com` 刷新，新令牌只保存在内存里；Oh My Pi 适配器会在本机执行官方命令 `omp usage --json`（不接受自定义可执行文件路径）。
+- Antigravity 的访问令牌过期时会调用 `oauth2.googleapis.com` 刷新，新令牌只保存在内存里。适配器内置了 Antigravity 安装包自带的 Google OAuth「安装型应用」客户端 ID 与客户端密钥：它们是公开常量（随每一份 Antigravity 安装分发，Google 的安装型应用密钥按设计不作为保密信息），不是本插件或任何用户的私密凭据，只用于在本机刷新你自己的登录令牌；Oh My Pi 适配器会在本机执行官方命令 `omp usage --json`（不接受自定义可执行文件路径）。
 - 所有额度与重置卡查询均为只读：插件不会消耗额度，也不会使用或兑换重置卡。
 
 ## 核心功能
