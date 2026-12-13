@@ -229,6 +229,36 @@ export async function maybeFetchJson(url, opts) {
   }
 }
 
+/**
+ * Classify a rate-limit window dynamically from its duration in seconds
+ * (handles e.g. Codex Plus 5h+7d vs Codex Pro 7d-only without mislabeling 604800s as "168h").
+ */
+export function classifyRateWindow(windowSeconds, fallbackId = 'fiveHour') {
+  const sec = toNumber(windowSeconds);
+  if (sec !== null && sec > 0) {
+    if (sec <= 5400) {
+      const mins = Math.max(1, Math.round(sec / 60));
+      return { id: 'short', shortLabel: `${mins}分`, shortLabelEn: `${mins}m`, label: `${mins}分钟窗口`, labelEn: `${mins}-min window` };
+    }
+    if (sec <= 22 * 3600) {
+      const hrs = Math.max(1, Math.round(sec / 3600));
+      return { id: hrs === 5 ? 'fiveHour' : `h${hrs}`, shortLabel: `${hrs}时`, shortLabelEn: `${hrs}h`, label: `${hrs}小时窗口`, labelEn: `${hrs}-hour window` };
+    }
+    if (sec <= 36 * 3600) {
+      return { id: 'daily', shortLabel: '今日', shortLabelEn: '1d', label: '每日窗口', labelEn: 'Daily window' };
+    }
+    if (sec <= 10 * 86400) {
+      const days = Math.max(2, Math.round(sec / 86400));
+      return { id: 'weekly', shortLabel: `${days}天`, shortLabelEn: `${days}d`, label: days === 7 ? '本周窗口' : `${days}天窗口`, labelEn: days === 7 ? 'Weekly window' : `${days}-day window` };
+    }
+    return { id: 'monthly', shortLabel: '月度', shortLabelEn: 'Mo', label: '月度窗口', labelEn: 'Monthly window' };
+  }
+  if (fallbackId === 'weekly') return { id: 'weekly', shortLabel: '7天', shortLabelEn: '7d', label: '本周窗口', labelEn: 'Weekly window' };
+  if (fallbackId === 'daily') return { id: 'daily', shortLabel: '今日', shortLabelEn: '1d', label: '每日窗口', labelEn: 'Daily window' };
+  if (fallbackId === 'monthly') return { id: 'monthly', shortLabel: '月度', shortLabelEn: 'Mo', label: '月度窗口', labelEn: 'Monthly window' };
+  return { id: 'fiveHour', shortLabel: '5时', shortLabelEn: '5h', label: '5小时窗口', labelEn: '5-hour window' };
+}
+
 export function buildStatusSnapshot(adapter, {
   status = 'unconfigured',
   kind = adapter.category || 'plan',
@@ -243,6 +273,7 @@ export function buildStatusSnapshot(adapter, {
   windows = [],
   balance = null,
   tools = null,
+  resetCards = null,
   telemetry = null,
   fetchedAt = Date.now(),
 } = {}) {
@@ -260,6 +291,7 @@ export function buildStatusSnapshot(adapter, {
     windows: Array.isArray(windows) ? windows.filter(Boolean) : [],
     balance,
     tools,
+    resetCards,
     telemetry,
     coverage,
     coverageEn: coverageEn || coverage,
@@ -300,6 +332,24 @@ export async function resolveFirstCredential(runtime, refs = []) {
     }
   }
   return null;
+}
+
+/**
+ * Defense-in-depth: return a DSH provider's `apiKeyEnv` ONLY when `providerId`
+ * actually belongs to `adapter` (prevents cross-provider key leakage during
+ * explicit adapter testing or manual peeking).
+ */
+export function ownDshApiKeyEnv(runtime, adapter, providerId) {
+  if (!providerId || !runtime?.getDshProviderProfile) return null;
+  let score = 0;
+  try {
+    score = Number(adapter?.match?.({ providerId, modelId: '' })) || 0;
+  } catch {
+    score = 0;
+  }
+  if (score < 80) return null;
+  const prof = runtime.getDshProviderProfile(providerId);
+  return prof?.apiKeyEnv || null;
 }
 
 export function matchAnyPattern(text, patterns) {

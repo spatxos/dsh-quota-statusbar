@@ -20,6 +20,7 @@ import {
   makeWindow,
   maybeFetchJson,
   normalizeResetMs,
+  ownDshApiKeyEnv,
   quotaError,
   resolveFirstCredential,
   round1,
@@ -30,9 +31,79 @@ const BIGMODEL_ORIGIN = 'https://bigmodel.cn';
 const ZAI_ORIGIN = 'https://api.z.ai';
 const QUOTA_PATH = '/api/monitor/usage/quota/limit';
 const SUBSCRIPTION_PATH = '/api/biz/subscription/list';
+const RESET_LIST_PATH = '/api/biz/customer-package-reset/list?targetType=PERSONAL';
 const START_PLAN_URL = 'https://zcode.z.ai/api/v1/zcode-plan/billing/balance';
 
 const SUB_TZ_OFFSET_MS = 8 * 3600 * 1000;
+const BIGMODEL_TIER_LABELS = {
+  free: 'Free',
+  start: 'Start',
+  lite: 'Lite',
+  pro: 'Pro',
+  max: 'Max',
+  team: 'Team',
+  enterprise: 'Enterprise',
+};
+
+function formatBigModelTier(level) {
+  const k = String(level || '').trim().toLowerCase();
+  return BIGMODEL_TIER_LABELS[k] || (k ? k[0].toUpperCase() + k.slice(1) : '');
+}
+
+/**
+ * Normalize BigModel `/api/biz/customer-package-reset/list` (read-only).
+ * Returns unified `resetCards` summary or null when response shape is absent/invalid.
+ */
+export function normalizeBigModelResetCards(body, nowMs = Date.now()) {
+  if (!body || typeof body !== 'object') return null;
+  if ((body.code !== 0 && body.code !== 200) || body.success === false) return null;
+  const data = body.data;
+  if (!data || typeof data !== 'object' || !Array.isArray(data.fiveHourResets) || !Array.isArray(data.weekResets)) {
+    return null;
+  }
+  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+  const parseList = (arr, kind) => {
+    const out = [];
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const stamp = parseSubscriptionTimestamp(item.expireTime);
+      const expireAt = stamp?.at ?? (stamp?.day ? serviceDayMs(stamp.day, true) : null);
+      if (!expireAt) continue;
+      const available = item.available === true && expireAt > nowMs;
+      if (!available && nowMs - expireAt > sevenDaysMs) continue;
+      out.push({
+        kind,
+        grantType: typeof item.grantType === 'string' ? item.grantType.slice(0, 24) : '',
+        expireAt,
+        available,
+      });
+    }
+    out.sort((a, b) => a.expireAt - b.expireAt);
+    return out;
+  };
+
+  const fiveHourCards = parseList(data.fiveHourResets, 'fiveHour');
+  const weeklyCards = parseList(data.weekResets, 'weekly');
+  const allCards = [...fiveHourCards, ...weeklyCards];
+  const avail5h = fiveHourCards.filter((c) => c.available);
+  const availWk = weeklyCards.filter((c) => c.available);
+  const allAvail = [...avail5h, ...availWk];
+  const recentExpired = allCards.filter((c) => !c.available);
+
+  const cleanTime = (v) => (typeof v === 'string' && parseSubscriptionTimestamp(v) ? v.trim() : null);
+
+  return {
+    available: allAvail.length,
+    fiveHourAvailable: avail5h.length,
+    weeklyAvailable: availWk.length,
+    nextExpireAt: allAvail.length ? Math.min(...allAvail.map((c) => c.expireAt)) : null,
+    lastFiveHourReset: cleanTime(data.lastFiveHourResetTime),
+    lastWeeklyReset: cleanTime(data.lastWeekResetTime),
+    recentExpiredCount: recentExpired.length,
+    latestExpiredAt: recentExpired.length ? Math.max(...recentExpired.map((c) => c.expireAt)) : null,
+    cards: allCards.slice(0, 12),
+  };
+}
 
 function isNoPlanMessage(msg) {
   const compact = String(msg || '').toLowerCase().replace(/[\s_-]/g, '');
@@ -342,7 +413,7 @@ export const zcodeBigModelAdapter = {
 
   async resolveSource(runtime, { matchCtx = {}, force = false } = {}) {
     const override = runtime.settings.providerOverrides?.[this.id] || {};
-    const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
+    const dshKeyEnv = ownDshApiKeyEnv(runtime, this, matchCtx.providerId);
     const globalZai = isGlobalZaiContext(matchCtx);
     const family = globalZai ? 'zai' : 'bigmodel';
     const origin = override.baseUrl
@@ -360,7 +431,7 @@ export const zcodeBigModelAdapter = {
     }
 
     const pluginRefs = [override.credentialRef, this.credentialRef].filter(Boolean);
-    const dshAndEnvRefs = isOfficialOrigin ? [dshProfile?.apiKeyEnv, ...this.defaultEnvRefs].filter(Boolean) : [];
+    const dshAndEnvRefs = isOfficialOrigin ? [dshKeyEnv, ...this.defaultEnvRefs].filter(Boolean) : [];
 
     // 1. Plugin-saved credential (and DSH/env credentials only for official origins)
     const cred = await resolveFirstCredential(runtime, [...pluginRefs, ...dshAndEnvRefs]);
@@ -444,10 +515,14 @@ export const zcodeBigModelAdapter = {
     const authHeader = source.bearer ? `Bearer ${source.token}` : source.token;
     const quotaUrl = `${source.origin}${QUOTA_PATH}`;
     const subUrl = source.family === 'bigmodel' ? `${source.origin}${SUBSCRIPTION_PATH}` : null;
+    const resetUrl = source.family === 'bigmodel' ? `${source.origin}${RESET_LIST_PATH}` : null;
 
-    // Fetch subscription metadata in parallel (non-fatal if absent)
+    // Fetch subscription metadata and read-only reset card inventory in parallel (both non-fatal)
     const subPromise = subUrl
       ? maybeFetchJson(subUrl, { headers: { authorization: authHeader }, signal, fetchImpl })
+      : Promise.resolve(null);
+    const resetPromise = resetUrl
+      ? maybeFetchJson(resetUrl, { headers: { authorization: authHeader }, signal, fetchImpl })
       : Promise.resolve(null);
 
     const quotaBody = await fetchJson(quotaUrl, {
@@ -457,7 +532,7 @@ export const zcodeBigModelAdapter = {
     });
 
     const normalized = normalizeBigModelQuota(quotaBody);
-    const subBody = await subPromise;
+    const [subBody, resetBody] = await Promise.all([subPromise, resetPromise]);
 
     if (normalized.noPlan) {
       return buildStatusSnapshot(this, {
@@ -471,12 +546,17 @@ export const zcodeBigModelAdapter = {
     }
 
     const sub = subBody ? normalizeBigModelSubscription(subBody, now) : null;
+    const resetCards = resetBody ? normalizeBigModelResetCards(resetBody, now) : null;
+    const tierKey = String(normalized.level || '').toLowerCase();
+    const tierLabel = formatBigModelTier(tierKey);
     const plan = sub
-      ? { ...sub, level: normalized.level || '' }
+      ? { ...sub, level: normalized.level || '', tier: tierKey, tierLabel }
       : {
           productName: source.family === 'zai' ? 'Z.ai Coding Plan' : 'GLM Coding Plan',
           version: '',
           level: normalized.level || '',
+          tier: tierKey,
+          tierLabel,
           validEnd: '',
           renewAt: '',
           autoRenew: false,
@@ -489,6 +569,7 @@ export const zcodeBigModelAdapter = {
       plan,
       windows: normalized.windows,
       tools: normalized.tools,
+      resetCards,
       coverage: '套餐内全部模型',
       coverageEn: 'All models in plan',
       note: '套餐池为账号级：同账号所有模型共用，不是单个模型独享。单击胶囊立即刷新，悬停仅查看详情。',

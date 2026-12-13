@@ -23,6 +23,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   speedDisplayMode: 'latest',
   /** Show the configurable statistics/status bar below the composer */
   statusbarEnabled: true,
+  /** Show compact rate, token & estimated-cost summary line below each completed assistant turn */
+  turnRateLineEnabled: true,
   /** Replace DSH's shipped activity/usage pills in conversation.composer.dock */
   replaceNativeStats: true,
   /** Also hide co-installed dsh-statusbar-config (`stats`) to avoid duplicate rows (disable to keep it visible) */
@@ -138,7 +140,7 @@ function sanitizeCustomAdapter(item) {
   for (const k of [
     'fiveHourUsed', 'fiveHourRemain', 'fiveHourReset',
     'weeklyUsed', 'weeklyRemain', 'weeklyReset',
-    'balance', 'currency', 'planName', 'planValidEnd',
+    'balance', 'currency', 'planName', 'planTier', 'planValidEnd', 'resetCardsAvailable',
   ]) {
     if (typeof rawPaths[k] === 'string' && rawPaths[k].trim()) {
       paths[k] = rawPaths[k].trim().slice(0, 160);
@@ -259,6 +261,7 @@ export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
     quotaDisplayMode: VALID_DISPLAY_MODES.has(src.quotaDisplayMode) ? src.quotaDisplayMode : b.quotaDisplayMode,
     speedDisplayMode: VALID_SPEED_MODES.has(src.speedDisplayMode) ? src.speedDisplayMode : b.speedDisplayMode,
     statusbarEnabled: typeof src.statusbarEnabled === 'boolean' ? src.statusbarEnabled : Boolean(b.statusbarEnabled),
+    turnRateLineEnabled: typeof src.turnRateLineEnabled === 'boolean' ? src.turnRateLineEnabled : Boolean(b.turnRateLineEnabled),
     replaceNativeStats: typeof src.replaceNativeStats === 'boolean' ? src.replaceNativeStats : Boolean(b.replaceNativeStats),
     hideExternalStatsConfig: typeof src.hideExternalStatsConfig === 'boolean' ? src.hideExternalStatsConfig : Boolean(b.hideExternalStatsConfig),
     dockItems,

@@ -19,9 +19,11 @@ import path from 'node:path';
 import {
   buildStatusSnapshot,
   clampPct,
+  classifyRateWindow,
   fetchJson,
   makeWindow,
   normalizeResetMs,
+  ownDshApiKeyEnv,
   quotaError,
   resolveFirstCredential,
   round1,
@@ -366,6 +368,40 @@ export const deepseekAdapter = {
 /* ============================================================================
  * 2. Codex (OpenAI / ChatGPT Codex CLI — ~/.codex/auth.json)
  * ========================================================================== */
+const CODEX_TIER_LABELS = {
+  free: 'Free',
+  go: 'Go',
+  plus: 'Plus',
+  pro: 'Pro',
+  team: 'Team',
+  business: 'Business',
+  enterprise: 'Enterprise',
+  edu: 'Edu',
+};
+
+function parseJwtAuthClaims(idToken) {
+  if (typeof idToken !== 'string' || !idToken.includes('.')) return null;
+  try {
+    const payload = idToken.split('.')[1];
+    const json = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    const auth = json?.['https://api.openai.com/auth'];
+    if (!auth || typeof auth !== 'object') return null;
+    const planType = typeof auth.chatgpt_plan_type === 'string' ? auth.chatgpt_plan_type.trim().toLowerCase() : '';
+    const activeUntil = typeof auth.chatgpt_subscription_active_until === 'string'
+      ? auth.chatgpt_subscription_active_until.slice(0, 10)
+      : '';
+    return { planType, activeUntil };
+  } catch {
+    return null;
+  }
+}
+
+function formatCodexTier(raw) {
+  const k = String(raw || '').trim().toLowerCase();
+  if (!k) return { tier: '', tierLabel: '' };
+  return { tier: k, tierLabel: CODEX_TIER_LABELS[k] || (k[0].toUpperCase() + k.slice(1)) };
+}
+
 export const codexAdapter = {
   id: 'codex',
   name: 'Codex (OpenAI)',
@@ -374,10 +410,10 @@ export const codexAdapter = {
   tier: 'beta',
   credentialRef: 'QUOTA_CODEX_OAUTH_TOKEN',
   defaultEnvRefs: ['CODEX_OAUTH_TOKEN', 'CHATGPT_ACCESS_TOKEN'],
-  description: 'OpenAI Codex / ChatGPT Plus·Pro 5小时与每周额度（支持自动读取 ~/.codex/auth.json）',
-  descriptionEn: 'OpenAI Codex / ChatGPT Plus/Pro 5h & weekly windows (auto-reads ~/.codex/auth.json)',
-  setupHintZh: '可先运行 codex login，插件会自动读取 ~/.codex/auth.json。',
-  setupHintEn: 'Run codex login first; the plugin auto-reads ~/.codex/auth.json.',
+  description: 'OpenAI Codex / ChatGPT Plus·Pro·Team 动态窗口额度（自动区分 Plus 5h+周 / Pro 单周等，读取 ~/.codex/auth.json）',
+  descriptionEn: 'OpenAI Codex / ChatGPT Plus/Pro/Team dynamic windows (distinguishes Plus 5h+7d vs Pro 7d-only via ~/.codex/auth.json)',
+  setupHintZh: '可先运行 codex login，插件会自动读取 ~/.codex/auth.json 并识别 Plus/Pro/Team 等级。',
+  setupHintEn: 'Run codex login first; the plugin auto-reads ~/.codex/auth.json and detects Plus/Pro/Team tier.',
 
   match({ providerId = '', modelId = '' }) {
     const p = String(providerId || '').toLowerCase();
@@ -398,6 +434,7 @@ export const codexAdapter = {
       return {
         token: cred.token,
         accountId: override.extra?.accountId || '',
+        jwtClaims: null,
         source: cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`,
         fingerprint: cred.fingerprint,
         baseUrl: (override.baseUrl || 'https://chatgpt.com').replace(/\/+$/, ''),
@@ -410,6 +447,7 @@ export const codexAdapter = {
         return {
           token: tok.trim(),
           accountId: typeof auth?.tokens?.account_id === 'string' ? auth.tokens.account_id : '',
+          jwtClaims: parseJwtAuthClaims(auth?.tokens?.id_token),
           source: 'codex-cli (~/.codex/auth.json)',
           fingerprint: `codex:${sha16(tok)}`,
           baseUrl: (override.baseUrl || 'https://chatgpt.com').replace(/\/+$/, ''),
@@ -426,60 +464,106 @@ export const codexAdapter = {
       'user-agent': 'codex-cli/0.1',
     };
     if (source.accountId) headers['ChatGPT-Account-Id'] = source.accountId;
-    const body = await fetchJson(`${source.baseUrl}/backend-api/wham/usage`, {
-      headers,
-      signal,
-      fetchImpl: runtime.fetchImpl,
-    });
+    let body;
+    if (source.baseUrl === 'https://chatgpt.com') {
+      try {
+        body = await fetchJson(`${source.baseUrl}/backend-api/wham/usage`, {
+          headers,
+          signal,
+          fetchImpl: runtime.fetchImpl,
+        });
+      } catch (err) {
+        if (err?.quotaCode === 'network_error') {
+          throw quotaError('network_error', `${err.message} — 无法直连 chatgpt.com，请检查代理或配置可达端点`);
+        }
+        throw err;
+      }
+    } else {
+      body = await fetchJson(`${source.baseUrl}/backend-api/wham/usage`, {
+        headers,
+        signal,
+        fetchImpl: runtime.fetchImpl,
+      });
+    }
+
+    const rawPlan = (typeof body?.plan_type === 'string' && body.plan_type.trim())
+      ? body.plan_type.trim()
+      : (source.jwtClaims?.planType || '');
+    const { tier, tierLabel } = formatCodexTier(rawPlan);
+
     const rl = body?.rate_limit || {};
     const windows = [];
-    if (rl.primary_window && typeof rl.primary_window === 'object') {
-      const w = rl.primary_window;
+    const seenIds = new Set();
+
+    // Classify each returned window dynamically by its ACTUAL `limit_window_seconds`!
+    // Plus users get 5h (18000s) + 7d (604800s); Pro users often get 7d-only (604800s in primary_window).
+    const candidates = [
+      { w: rl.primary_window, fallback: tier === 'pro' ? 'weekly' : 'fiveHour' },
+      { w: rl.secondary_window, fallback: 'weekly' },
+    ];
+    for (const { w, fallback } of candidates) {
+      if (!w || typeof w !== 'object') continue;
       const pct = toNumber(w.used_percent);
-      if (pct !== null) {
-        const hrs = Math.round((toNumber(w.limit_window_seconds) || 18000) / 3600);
-        windows.push(makeWindow({
-          id: 'fiveHour',
-          shortLabel: `${hrs}时`,
-          shortLabelEn: `${hrs}h`,
-          label: `${hrs}小时窗口`,
-          labelEn: `${hrs}-hour window`,
-          usedPercent: pct,
-          resetsAt: w.reset_at ?? (toNumber(w.reset_after_seconds) ? now + w.reset_after_seconds * 1000 : null),
-        }));
+      if (pct === null) continue;
+      const meta = classifyRateWindow(w.limit_window_seconds, fallback);
+      const id = seenIds.has(meta.id) ? `${meta.id}_${windows.length}` : meta.id;
+      seenIds.add(id);
+      windows.push(makeWindow({
+        id,
+        shortLabel: meta.shortLabel,
+        shortLabelEn: meta.shortLabelEn,
+        label: meta.label,
+        labelEn: meta.labelEn,
+        usedPercent: pct,
+        resetsAt: w.reset_at ?? (toNumber(w.reset_after_seconds) ? now + w.reset_after_seconds * 1000 : null),
+      }));
+    }
+
+    // Optional Code Review rate limit window if present
+    const cr = body?.code_review_rate_limit?.primary_window;
+    if (cr && typeof cr === 'object' && toNumber(cr.used_percent) !== null) {
+      windows.push(makeWindow({
+        id: 'codeReview',
+        shortLabel: '评审',
+        shortLabelEn: 'Rev',
+        label: 'Code Review 窗口',
+        labelEn: 'Code review window',
+        usedPercent: toNumber(cr.used_percent),
+        resetsAt: cr.reset_at ?? (toNumber(cr.reset_after_seconds) ? now + cr.reset_after_seconds * 1000 : null),
+      }));
+    }
+
+    // Optional extra credits (overage / credit pack)
+    let balance = null;
+    const credits = body?.credits;
+    if (credits && typeof credits === 'object' && credits.has_credits) {
+      const bal = toNumber(credits.balance);
+      if (bal !== null) {
+        balance = { amount: round2(bal), currency: 'USD', note: credits.unlimited ? 'Unlimited' : 'Credits' };
       }
     }
-    if (rl.secondary_window && typeof rl.secondary_window === 'object') {
-      const w = rl.secondary_window;
-      const pct = toNumber(w.used_percent);
-      if (pct !== null) {
-        windows.push(makeWindow({
-          id: 'weekly',
-          shortLabel: '7天',
-          shortLabelEn: '7d',
-          label: '本周窗口',
-          labelEn: 'Weekly window',
-          usedPercent: pct,
-          resetsAt: w.reset_at ?? (toNumber(w.reset_after_seconds) ? now + w.reset_after_seconds * 1000 : null),
-        }));
-      }
-    }
-    if (windows.length === 0) {
+
+    if (windows.length === 0 && !balance) {
       throw quotaError('parse_error', 'Codex response contained no rate_limit windows');
     }
-    const planName = typeof body?.plan_type === 'string' && body.plan_type
-      ? `ChatGPT ${body.plan_type.toUpperCase()}`
-      : 'Codex Plan';
+
+    const planName = tierLabel ? `ChatGPT ${tierLabel}` : 'Codex Plan';
+    const validEnd = source.jwtClaims?.activeUntil || '';
+    const windowSummaryZh = windows.length === 1 && windows[0].id === 'weekly'
+      ? `${planName}（仅周窗口）`
+      : `${planName} 订阅额度池`;
+
     return buildStatusSnapshot(this, {
       status: 'ok',
-      kind: 'plan',
+      kind: windows.length > 0 ? 'plan' : 'balance',
       source: source.source,
-      plan: { productName: planName, version: '', level: body?.plan_type || '', validEnd: '', renewAt: '' },
+      plan: { productName: planName, tier, tierLabel, version: '', level: tier, validEnd, renewAt: '' },
       windows,
-      coverage: 'Codex / ChatGPT 订阅池',
-      coverageEn: 'Codex / ChatGPT subscription pool',
-      note: '数据来自 Codex 账号订阅额度池。单击胶囊立即刷新。',
-      noteEn: 'Codex subscription quota pool. Click chip to refresh.',
+      balance,
+      coverage: windowSummaryZh,
+      coverageEn: `${planName} subscription pool`,
+      note: '数据来自 Codex OAuth 账号订阅额度池（窗口按账号等级自动识别）。单击胶囊立即刷新。',
+      noteEn: 'Codex OAuth subscription pool (windows adapt automatically to Plus/Pro/Team tier). Click chip to refresh.',
       fetchedAt: now,
     });
   },
@@ -488,6 +572,19 @@ export const codexAdapter = {
 /* ============================================================================
  * 3. Claude (Anthropic Claude Code OAuth — ~/.claude/.credentials.json)
  * ========================================================================== */
+function parseClaudeTier(oauthObj) {
+  const sub = String(oauthObj?.subscriptionType || oauthObj?.subscription_type || '').trim().toLowerCase();
+  const rateTier = String(oauthObj?.rateLimitTier || oauthObj?.rate_limit_tier || '').trim().toLowerCase();
+  if (rateTier.includes('20x')) return { tier: 'max_20x', tierLabel: 'Max 20x', productName: 'Claude Max 20x' };
+  if (rateTier.includes('5x')) return { tier: 'max_5x', tierLabel: 'Max 5x', productName: 'Claude Max 5x' };
+  if (sub === 'max' || rateTier.includes('max')) return { tier: 'max', tierLabel: 'Max', productName: 'Claude Max' };
+  if (sub === 'pro' || rateTier.includes('pro')) return { tier: 'pro', tierLabel: 'Pro', productName: 'Claude Pro' };
+  if (sub === 'team') return { tier: 'team', tierLabel: 'Team', productName: 'Claude Team' };
+  if (sub === 'enterprise') return { tier: 'enterprise', tierLabel: 'Enterprise', productName: 'Claude Enterprise' };
+  if (sub === 'free') return { tier: 'free', tierLabel: 'Free', productName: 'Claude Free' };
+  return { tier: sub || '', tierLabel: sub ? sub[0].toUpperCase() + sub.slice(1) : '', productName: 'Claude Pro / Max' };
+}
+
 export const claudeAdapter = {
   id: 'claude',
   name: 'Claude (Anthropic)',
@@ -496,10 +593,10 @@ export const claudeAdapter = {
   tier: 'beta',
   credentialRef: 'QUOTA_CLAUDE_OAUTH_TOKEN',
   defaultEnvRefs: ['ANTHROPIC_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
-  description: 'Anthropic Claude Pro/Max 5小时与7天额度（支持读取 ~/.claude/.credentials.json）',
-  descriptionEn: 'Anthropic Claude Pro/Max 5h & 7d quota (auto-reads ~/.claude/.credentials.json)',
-  setupHintZh: '可先登录 Claude Code，插件会自动读取 ~/.claude/.credentials.json。',
-  setupHintEn: 'Sign in to Claude Code first; the plugin auto-reads ~/.claude/.credentials.json.',
+  description: 'Anthropic Claude Pro / Max (5x·20x) / Team 5小时与7天额度（自动读取 ~/.claude/.credentials.json）',
+  descriptionEn: 'Anthropic Claude Pro / Max (5x/20x) / Team 5h & 7d quota (auto-reads ~/.claude/.credentials.json)',
+  setupHintZh: '可先登录 Claude Code，插件会自动读取 ~/.claude/.credentials.json 并识别 Pro/Max 等级。',
+  setupHintEn: 'Sign in to Claude Code first; the plugin auto-reads ~/.claude/.credentials.json and detects Pro/Max tier.',
 
   match({ providerId = '', modelId = '' }) {
     const p = String(providerId || '').toLowerCase();
@@ -512,7 +609,6 @@ export const claudeAdapter = {
   async resolveSource(runtime, { matchCtx = {} } = {}) {
     const override = runtime.settings.providerOverrides?.[this.id] || {};
     const official = isOfficialBaseUrl(override.baseUrl, ['api.anthropic.com']);
-    const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
     const oauthRefs = official
       ? [override.credentialRef, this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
       : [override.credentialRef, this.credentialRef].filter(Boolean);
@@ -521,6 +617,7 @@ export const claudeAdapter = {
       return {
         token: cred.token,
         isApiKeyOnly: cred.token.startsWith('sk-ant-api'),
+        tierInfo: null,
         source: cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`,
         fingerprint: cred.fingerprint,
         baseUrl: (override.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, ''),
@@ -533,6 +630,7 @@ export const claudeAdapter = {
         return {
           token: tok.trim(),
           isApiKeyOnly: false,
+          tierInfo: parseClaudeTier(d.claudeAiOauth),
           source: 'claude-cli (~/.claude/.credentials.json)',
           fingerprint: `claude:${sha16(tok)}`,
           baseUrl: (override.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, ''),
@@ -541,12 +639,13 @@ export const claudeAdapter = {
     }
     // Also recognize standard Anthropic API key configured in DSH Settings → Models (official origin only)
     const apiKeyCred = official
-      ? await resolveFirstCredential(runtime, [dshProfile?.apiKeyEnv, 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'].filter(Boolean))
+      ? await resolveFirstCredential(runtime, [ownDshApiKeyEnv(runtime, this, matchCtx.providerId), 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'].filter(Boolean))
       : null;
     if (apiKeyCred) {
       return {
         token: apiKeyCred.token,
         isApiKeyOnly: true,
+        tierInfo: null,
         source: apiKeyCred.source === 'env' ? `env (${apiKeyCred.ref})` : `dsh (${apiKeyCred.ref})`,
         fingerprint: apiKeyCred.fingerprint,
         baseUrl: (override.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, ''),
@@ -598,6 +697,8 @@ export const claudeAdapter = {
     for (const [field, id, shortLabel, shortLabelEn, label, labelEn] of [
       ['five_hour', 'fiveHour', '5时', '5h', '5小时窗口', '5-hour window'],
       ['seven_day', 'weekly', '7天', '7d', '本周窗口', '7-day window'],
+      ['seven_day_sonnet', 'weeklySonnet', 'Sonnet', 'Sonnet', '本周 Sonnet 窗口', '7d Sonnet window'],
+      ['seven_day_opus', 'weeklyOpus', 'Opus', 'Opus', '本周 Opus 窗口', '7d Opus window'],
     ]) {
       const w = body?.[field];
       if (!w || typeof w !== 'object') continue;
@@ -613,15 +714,36 @@ export const claudeAdapter = {
         resetsAt: w.resets_at ?? w.reset_at ?? null,
       }));
     }
+    // Optional Anthropic extra_usage (overage spend pool)
+    let balance = null;
+    const extra = body?.extra_usage;
+    if (extra && typeof extra === 'object' && extra.is_enabled) {
+      const lim = toNumber(extra.monthly_limit);
+      const used = toNumber(extra.used_credits);
+      if (lim !== null && lim > 0 && used !== null) {
+        const limUsd = round2(lim / 100);
+        const usedUsd = round2(used / 100);
+        balance = {
+          amount: round2(Math.max(0, limUsd - usedUsd)),
+          currency: 'USD',
+          parts: [
+            { label: '额外额度上限', labelEn: 'Extra limit', amount: limUsd },
+            { label: '已用', labelEn: 'Used', amount: usedUsd },
+          ],
+        };
+      }
+    }
     if (!windows.length) throw quotaError('parse_error', 'Anthropic usage response had no windows');
+    const ti = source.tierInfo || { tier: '', tierLabel: '', productName: 'Claude Pro / Max' };
     return buildStatusSnapshot(this, {
       status: 'ok',
       kind: 'plan',
       source: source.source,
-      plan: { productName: 'Claude Pro / Max', version: '', level: '', validEnd: '', renewAt: '' },
+      plan: { productName: ti.productName, tier: ti.tier, tierLabel: ti.tierLabel, version: '', level: ti.tier, validEnd: '', renewAt: '' },
       windows,
-      coverage: 'Claude 订阅池全部模型',
-      coverageEn: 'All models in Claude subscription',
+      balance,
+      coverage: `${ti.productName} 订阅池全部模型`,
+      coverageEn: `All models in ${ti.productName}`,
       note: '额度池为账号级共享。单击胶囊立即刷新。',
       noteEn: 'Account-level Claude subscription pool. Click chip to refresh.',
       fetchedAt: now,
@@ -663,7 +785,7 @@ export const minimaxAdapter = {
       ? ['MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_CODING_API_KEY']
       : ['MINIMAX_CN_API_KEY', 'MINIMAX_API_KEY', 'MINIMAX_CODING_API_KEY'];
     const refs = official
-      ? [override.credentialRef, dshProfile?.apiKeyEnv, this.credentialRef, ...orderedEnv].filter(Boolean)
+      ? [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...orderedEnv].filter(Boolean)
       : [override.credentialRef, this.credentialRef].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred) return null;
@@ -789,7 +911,7 @@ export const kimiAdapter = {
     const official = isOfficialBaseUrl(override.baseUrl, ['api.kimi.com', 'api.kimi.ai', 'api.moonshot.cn', 'api.moonshot.ai']);
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
     const refs = official
-      ? [override.credentialRef, dshProfile?.apiKeyEnv, this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
+      ? [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
       : [override.credentialRef, this.credentialRef].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (cred) {
@@ -934,7 +1056,7 @@ export const copilotAdapter = {
   async resolveSource(runtime, { matchCtx = {} } = {}) {
     const override = runtime.settings.providerOverrides?.[this.id] || {};
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
-    const refs = [override.credentialRef, dshProfile?.apiKeyEnv, this.credentialRef, ...this.defaultEnvRefs].filter(Boolean);
+    const refs = [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (cred) {
       return {
@@ -1001,12 +1123,25 @@ export const copilotAdapter = {
         resetsAt: resetAt,
       }));
     }
+    const copilotTierMap = {
+      free: 'Free',
+      individual: 'Pro',
+      pro: 'Pro',
+      pro_plus: 'Pro+',
+      individual_pro: 'Pro+',
+      business: 'Business',
+      enterprise: 'Enterprise',
+    };
+    const rawCpTier = String(body?.copilot_plan || '').trim().toLowerCase();
+    const cpTierLabel = copilotTierMap[rawCpTier] || (rawCpTier ? rawCpTier[0].toUpperCase() + rawCpTier.slice(1) : '');
+    const cpProductName = cpTierLabel ? `Copilot ${cpTierLabel}` : 'GitHub Copilot';
+
     if (!windows.length) {
       return buildStatusSnapshot(this, {
         status: 'ok',
         kind: 'plan',
         source: source.source,
-        plan: { productName: `Copilot ${body?.copilot_plan || 'Plan'}`, version: '', level: body?.copilot_plan || '', validEnd: '', renewAt: '' },
+        plan: { productName: cpProductName, tier: rawCpTier, tierLabel: cpTierLabel, version: '', level: rawCpTier, validEnd: '', renewAt: '' },
         windows: [makeWindow({
           id: 'monthly',
           shortLabel: '额度',
@@ -1028,7 +1163,7 @@ export const copilotAdapter = {
       status: 'ok',
       kind: 'plan',
       source: source.source,
-      plan: { productName: `Copilot ${body?.copilot_plan || ''}`.trim(), version: '', level: body?.copilot_plan || '', validEnd: '', renewAt: '' },
+      plan: { productName: cpProductName, tier: rawCpTier, tierLabel: cpTierLabel, version: '', level: rawCpTier, validEnd: '', renewAt: '' },
       windows,
       coverage: 'GitHub Copilot 高级模型池',
       coverageEn: 'GitHub Copilot premium model pool',
@@ -1069,18 +1204,18 @@ export const geminiAdapter = {
     const override = runtime.settings.providerOverrides?.[this.id] || {};
     const official = isOfficialBaseUrl(override.baseUrl, ['cloudcode-pa.googleapis.com', 'generativelanguage.googleapis.com']);
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
-    const refs = official
-      ? [override.credentialRef, dshProfile?.apiKeyEnv, this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
-      : [override.credentialRef, this.credentialRef].filter(Boolean);
-    const cred = await resolveFirstCredential(runtime, refs);
-    if (cred) {
+    // Strict OAuth vs API-key separation: NEVER guess OAuth from token prefix!
+    // Only explicit *_OAUTH_TOKEN refs or ~/.gemini/oauth_creds.json are OAuth tokens.
+    const oauthRefs = [override.credentialRef, this.credentialRef, 'GEMINI_OAUTH_TOKEN'].filter(Boolean);
+    const oauthCred = await resolveFirstCredential(runtime, oauthRefs);
+    if (oauthCred && /oauth/i.test(oauthCred.ref)) {
       return {
-        token: cred.token,
-        isOAuth: /oauth/i.test(cred.ref) || !cred.token.startsWith('AIza'),
+        token: oauthCred.token,
+        isOAuth: true,
         projectId: override.extra?.projectId || '',
         baseUrl: (override.baseUrl || '').replace(/\/+$/, ''),
-        source: cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`,
-        fingerprint: cred.fingerprint,
+        source: oauthCred.source === 'env' ? `env (${oauthCred.ref})` : `dsh (${oauthCred.ref})`,
+        fingerprint: oauthCred.fingerprint,
       };
     }
     if (official && runtime.settings.localCliAutoDiscovery) {
@@ -1095,6 +1230,20 @@ export const geminiAdapter = {
           fingerprint: `gemini:${sha16(oauth.access_token)}`,
         };
       }
+    }
+    const apiKeyRefs = official
+      ? [ownDshApiKeyEnv(runtime, this, matchCtx.providerId), 'GEMINI_API_KEY', 'GOOGLE_API_KEY'].filter(Boolean)
+      : [override.credentialRef].filter(Boolean);
+    const apiCred = await resolveFirstCredential(runtime, apiKeyRefs);
+    if (apiCred) {
+      return {
+        token: apiCred.token,
+        isOAuth: false,
+        projectId: override.extra?.projectId || '',
+        baseUrl: (override.baseUrl || '').replace(/\/+$/, ''),
+        source: apiCred.source === 'env' ? `env (${apiCred.ref})` : `dsh (${apiCred.ref})`,
+        fingerprint: apiCred.fingerprint,
+      };
     }
     return null;
   },
@@ -1201,7 +1350,7 @@ export const grokAdapter = {
   async resolveSource(runtime, { matchCtx = {} } = {}) {
     const override = runtime.settings.providerOverrides?.[this.id] || {};
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
-    const refs = [override.credentialRef, dshProfile?.apiKeyEnv, this.credentialRef, ...this.defaultEnvRefs].filter(Boolean);
+    const refs = [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred && !override.baseUrl) return null;
     return {
@@ -1497,7 +1646,7 @@ export const openrouterAdapter = {
     const official = isOfficialBaseUrl(override.baseUrl, ['openrouter.ai']);
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
     const refs = official
-      ? [override.credentialRef, dshProfile?.apiKeyEnv, this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
+      ? [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
       : [override.credentialRef, this.credentialRef].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred) return null;
@@ -1610,7 +1759,7 @@ export const siliconflowAdapter = {
   async resolveSource(runtime, { matchCtx = {} } = {}) {
     const override = runtime.settings.providerOverrides?.[this.id] || {};
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
-    const refs = [override.credentialRef, dshProfile?.apiKeyEnv, this.credentialRef, ...this.defaultEnvRefs].filter(Boolean);
+    const refs = [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred) return null;
     const rawBase = override.baseUrl || dshProfile?.baseURL || 'https://api.siliconflow.cn';
@@ -1681,7 +1830,7 @@ export const opencodeAdapter = {
   async resolveSource(runtime, { matchCtx = {} } = {}) {
     const override = runtime.settings.providerOverrides?.[this.id] || {};
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
-    const refs = [override.credentialRef, dshProfile?.apiKeyEnv, this.credentialRef, ...this.defaultEnvRefs].filter(Boolean);
+    const refs = [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred) return null;
     return {
@@ -1802,7 +1951,7 @@ export const stepfunAdapter = {
     const official = isOfficialBaseUrl(override.baseUrl, ['api.stepfun.com']);
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
     const refs = official
-      ? [override.credentialRef, dshProfile?.apiKeyEnv, this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
+      ? [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
       : [override.credentialRef, this.credentialRef].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred) return null;
@@ -1892,7 +2041,7 @@ export const ollamaCloudAdapter = {
     const official = isOfficialBaseUrl(override.baseUrl, ['ollama.com']);
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
     const refs = official
-      ? [override.credentialRef, dshProfile?.apiKeyEnv, this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
+      ? [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
       : [override.credentialRef, this.credentialRef].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred) return null;

@@ -1,1 +1,1 @@
-![Quota chip, detail popover, and template status bar overview](preview.svg)
+![Quota chip, detail popover, and interactive status bar overview](preview.png)

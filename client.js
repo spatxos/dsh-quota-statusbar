@@ -55,6 +55,11 @@ window.__ModuleLoader__.load({
       'pop.pinnedPrefix': '固定源',
       'pop.close': '关闭弹窗',
       'pop.tools': '工具调用',
+      'pop.resetCards': '重置卡',
+      'pop.resetAvail': '可用 {n} 张',
+      'pop.resetExpire': '最早到期',
+      'pop.resetRecentExp': '近7天已过期 {n} 张',
+      'pop.resetLastUsed': '上次使用',
       'pop.balance': '当前余额',
       'pop.updatedAt': '更新于',
       'pop.stale': '（使用缓存，拉新失败）',
@@ -165,6 +170,8 @@ window.__ModuleLoader__.load({
       'speed.average': '会话均速',
       'sec.statusbarEnabled': '显示底部综合状态栏',
       'sec.statusbarEnabledHint': '在输入框下方显示可点击的速度、用量、工具短胶囊，点击各项展开交互明细弹窗。',
+      'sec.turnRateLine': '每轮回答末尾显示速率与费用小结行',
+      'sec.turnRateLineHint': '在每轮 AI 回复末尾显示本轮速度、首字延迟、输出/生成耗时、分段与峰值、会话均速及预估费用。',
       'sec.replaceNative': '替代 DSH 默认统计栏',
       'sec.replaceNativeHint': '开启后自动隐藏 DSH 默认统计胶囊与旧统计行，彻底消除底部拥挤。',
       'sec.dockItems': '底部默认显示项（模板留空时生效）',
@@ -242,6 +249,8 @@ window.__ModuleLoader__.load({
       'var.model': '当前会话选中模型名，如 GLM-5.4',
       'var.provider': '当前供应商 ID，如 zai-coding-cn',
       'var.plan': '当前套餐名称，如 GLM Coding Max · V3',
+      'var.tier': '当前账号等级，如 Max / Pro / Plus',
+      'var.resetCards': '可用重置卡张数，如 2',
       'var.quota': '当前模型额度摘要（随已用/余量口径切换）',
       'var.quota5h': '5小时窗口已用%，如 36%',
       'var.quota7d': '本周窗口已用%，如 74%',
@@ -278,6 +287,11 @@ window.__ModuleLoader__.load({
       'pop.pinnedPrefix': 'Pinned',
       'pop.close': 'Close popover',
       'pop.tools': 'Tool calls',
+      'pop.resetCards': 'Reset cards',
+      'pop.resetAvail': '{n} available',
+      'pop.resetExpire': 'Expires',
+      'pop.resetRecentExp': '{n} expired (7d)',
+      'pop.resetLastUsed': 'Last used',
       'pop.balance': 'Balance',
       'pop.updatedAt': 'Updated',
       'pop.stale': ' (cached, refresh failed)',
@@ -386,6 +400,8 @@ window.__ModuleLoader__.load({
       'speed.average': 'Session avg',
       'sec.statusbarEnabled': 'Show bottom status bar',
       'sec.statusbarEnabledHint': 'Show clickable Speed, Token, and Tool pills below the composer.',
+      'sec.turnRateLine': 'Show per-turn rate & cost footer line',
+      'sec.turnRateLineHint': 'Display model, turn tok/s, TTFT, output/duration, segments, peak/avg speed, and estimated cost below each completed reply.',
       'sec.replaceNative': 'Replace default DSH stats bar',
       'sec.replaceNativeHint': 'Shadow DSH default stats pills so the dock shows one clean, uncluttered bar.',
       'sec.dockItems': 'Default dock items (when template is empty)',
@@ -463,6 +479,8 @@ window.__ModuleLoader__.load({
       'var.model': 'Active selected model, e.g. GLM-5.4',
       'var.provider': 'Active provider id, e.g. zai-coding-cn',
       'var.plan': 'Active plan title, e.g. GLM Coding Max · V3',
+      'var.tier': 'Active account tier, e.g. Max / Pro / Plus',
+      'var.resetCards': 'Available reset cards count, e.g. 2',
       'var.quota': 'Compact quota summary for active model',
       'var.quota5h': '5-hour window used %, e.g. 36%',
       'var.quota7d': 'Weekly window used %, e.g. 74%',
@@ -552,6 +570,34 @@ window.__ModuleLoader__.load({
       const d = typeof ts === 'number' ? new Date(ts) : new Date(String(ts));
       if (Number.isNaN(d.getTime())) return String(ts);
       return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+
+    function formatFullDateTimeSec(ts, zhFlag = true) {
+      if (!ts) return '';
+      const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return '';
+      if (zhFlag) {
+        return `${d.getFullYear()}年${pad2(d.getMonth() + 1)}月${pad2(d.getDate())}日 ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+      }
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+    }
+
+    function formatTimeSpanRange(startTs, endTs) {
+      if (!startTs && !endTs) return '';
+      const fmt = (ms) => {
+        const d = new Date(ms);
+        if (Number.isNaN(d.getTime())) return '';
+        return `${d.getFullYear()}/${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+      };
+      if (startTs && endTs) return `${fmt(startTs)} – ${fmt(endTs)}`;
+      return fmt(startTs || endTs);
+    }
+
+    function formatShortTimeSec(ts) {
+      if (!ts) return '';
+      const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return '';
+      return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
     }
 
     function formatShortTime(ts) {
@@ -759,7 +805,7 @@ window.__ModuleLoader__.load({
         turns: '', steps: '', llm: '', tool: '', ttft: '',
         tps: '', tpsLatest: '', tpsAvg: '',
         cache: '', input: '', output: '',
-        model: '', provider: '', plan: '', quota: '',
+        model: '', provider: '', plan: '', tier: '', resetCards: '', quota: '',
         quota5h: '', quota7d: '', remain5h: '', remain7d: '', balance: '',
       };
       const effAvg = avgTps ?? (stats && stats.decodeMs > 0 ? stats.decodeTokens / (stats.decodeMs / 1000) : null);
@@ -783,6 +829,8 @@ window.__ModuleLoader__.load({
       values.model = modelInfo?.displayName || modelInfo?.model || snapshot?.activeModel || '';
       values.provider = modelInfo?.provider || snapshot?.activeProvider || '';
       values.plan = formatPlanHeadline(snapshot);
+      values.tier = snapshot?.plan?.tierLabel || snapshot?.plan?.level || '';
+      values.resetCards = snapshot?.resetCards != null ? String(snapshot.resetCards.available ?? 0) : '';
       values.quota = formatCompactQuota(snapshot, displayMode, zhFlag);
 
       const w5 = snapshot?.windows?.find((w) => w.id === 'fiveHour') || snapshot?.windows?.[0];
@@ -828,6 +876,7 @@ window.__ModuleLoader__.load({
       quotaDisplayMode: 'used',
       speedDisplayMode: 'latest',
       statusbarEnabled: true,
+      turnRateLineEnabled: true,
       replaceNativeStats: true,
       hideExternalStatsConfig: true,
       dockItems: DEFAULT_DOCK_ITEMS,
@@ -1334,7 +1383,12 @@ window.__ModuleLoader__.load({
           onMouseLeave,
         },
           h('div', { className: 'dqs-pop-head' },
-            h('div', { className: 'dqs-pop-title' }, headline),
+            h('div', { className: 'dqs-pop-title-wrap' },
+              h('div', { className: 'dqs-pop-title' }, headline),
+              pl?.tierLabel
+                ? h('span', { className: 'dqs-badge dqs-badge-tier' }, pl.tierLabel)
+                : null,
+            ),
             h('div', { className: 'dqs-pop-head-right' },
               isPeekingOther ? h('span', { className: 'dqs-pop-source dqs-pop-preview-tag' }, t('pop.previewBadge')) : null,
               snapshot?.source && snapshot.source !== 'none'
@@ -1399,6 +1453,38 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'dqs-pop-val' },
                         `${formatCount(snapshot.tools.used ?? 0)} / ${formatCount(snapshot.tools.total)}`,
                         snapshot.tools.resetsAt ? ` · ${t('pop.reset')} ${formatDateTime(snapshot.tools.resetsAt)}` : '',
+                      ),
+                    )
+                  : null,
+                snapshot.resetCards
+                  ? h(Fragment, { key: '__resetCards' },
+                      h('div', { className: 'dqs-pop-label' }, t('pop.resetCards')),
+                      h('div', { className: 'dqs-pop-val' },
+                        (() => {
+                          const rc = snapshot.resetCards;
+                          const avail = Number(rc.available) || 0;
+                          const parts = [];
+                          if (rc.fiveHourAvailable > 0 && rc.weeklyAvailable > 0) {
+                            parts.push(zhFlag ? `5时×${rc.fiveHourAvailable} · 周×${rc.weeklyAvailable}` : `5h×${rc.fiveHourAvailable} · 7d×${rc.weeklyAvailable}`);
+                          }
+                          return h(Fragment, null,
+                            h('span', { className: avail > 0 ? 'dqs-tier-low dqs-strong' : 'dqs-muted' },
+                              t('pop.resetAvail', { n: avail }),
+                            ),
+                            parts.length > 0 ? h('span', { className: 'dqs-muted' }, ` (${parts.join(', ')})`) : null,
+                            avail > 0 && rc.nextExpireAt
+                              ? h('span', { className: 'dqs-muted' }, ` · ${t('pop.resetExpire')} ${formatDateTime(rc.nextExpireAt)}`)
+                              : null,
+                            avail === 0 && rc.recentExpiredCount > 0
+                              ? h('span', { className: 'dqs-muted' },
+                                  `（${t('pop.resetRecentExp', { n: rc.recentExpiredCount })}${rc.latestExpiredAt ? ` · ${formatDateTime(rc.latestExpiredAt)}` : ''}）`,
+                                )
+                              : null,
+                            rc.lastFiveHourReset
+                              ? h('span', { className: 'dqs-muted' }, ` · ${t('pop.resetLastUsed')} ${rc.lastFiveHourReset}`)
+                              : null,
+                          );
+                        })(),
                       ),
                     )
                   : null,
@@ -1665,7 +1751,7 @@ window.__ModuleLoader__.load({
         bodyNode = h('span', { className: `dqs-tier-${tier}` }, ariaSummary);
       } else if (snapshot && snapshot.status === 'ok' && Array.isArray(snapshot.windows) && snapshot.windows.length > 0) {
         const partsText = [];
-        bodyNode = snapshot.windows.slice(0, 2).map((w, idx) => {
+        const winNodes = snapshot.windows.slice(0, 2).map((w, idx) => {
           const lbl = zhFlag ? w.shortLabel : (w.shortLabelEn || w.shortLabel);
           const tier = tierForUsedPercent(w.usedPercent);
           const u = Math.round(w.usedPercent);
@@ -1681,6 +1767,18 @@ window.__ModuleLoader__.load({
             h('span', { className: `dqs-tier-${tier}` }, text),
           );
         });
+        const availCards = Number(snapshot.resetCards?.available) || 0;
+        if (availCards > 0) {
+          const cardLabel = zhFlag ? `卡×${availCards}` : `R×${availCards}`;
+          partsText.push(cardLabel);
+          winNodes.push(
+            h(Fragment, { key: '__rc' },
+              h('span', { className: 'dqs-chip-sep', 'aria-hidden': 'true' }, '|'),
+              h('span', { className: 'dqs-tier-low' }, cardLabel),
+            ),
+          );
+        }
+        bodyNode = winNodes;
         ariaSummary = partsText.join(' | ');
       } else if (snapshot && snapshot.status === 'ok' && snapshot.balance) {
         const tier = tierForBalance(snapshot.balance.amount);
@@ -1759,9 +1857,10 @@ window.__ModuleLoader__.load({
 
       const [view, setView] = React.useState(initialView || 'speed');
       const [scope, setScope] = React.useState(initialScope || 'all');
-      const [range, setRange] = React.useState(initialRange || 'month');
+      const [range, setRange] = React.useState(initialRange || 'recent');
       const [month, setMonth] = React.useState(currentMonthStr);
-      const [speedChartMode, setSpeedChartMode] = React.useState('calendar'); // 'calendar' | 'trend'
+      const [speedChartMode, setSpeedChartMode] = React.useState((initialRange || 'recent') === 'month' ? 'calendar' : 'trend');
+      const [hoveredBar, setHoveredBar] = React.useState(null); // { item, rect }
       const [excludedModels, setExcludedModels] = React.useState(() => new Set());
       const [data, setData] = React.useState(null);
       const [loading, setLoading] = React.useState(true);
@@ -1769,12 +1868,16 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         setView(initialView || 'speed');
         if (initialScope) setScope(initialScope);
-        if (initialRange) setRange(initialRange);
+        if (initialRange) {
+          setRange(initialRange);
+          setSpeedChartMode(initialRange === 'month' ? 'calendar' : 'trend');
+        }
       }, [initialView, initialScope, initialRange]);
 
-      // Reset model exclusions whenever scope/range/month/session changes so stale model filters never desync pills
+      // Reset model exclusions & bar hover whenever scope/range/month/session changes
       React.useEffect(() => {
         setExcludedModels(new Set());
+        setHoveredBar(null);
       }, [scope, range, month, sessionId]);
 
       const selectedModelList = React.useMemo(() => {
@@ -1912,25 +2015,121 @@ window.__ModuleLoader__.load({
       };
 
       const renderSpeedTrend = () => {
-        const steps = data?.recentSteps || [];
-        if (steps.length === 0) return h('div', { className: 'dqs-empty' }, t('an.noData'));
-        const maxTps = Math.max(100, ...steps.map((s) => s.tps || 0));
-        return h('div', { className: 'dqs-trend-chart' },
-          steps.map((st, idx) => {
-            const pct = Math.max(6, Math.round(((st.tps || 0) / maxTps) * 100));
-            const tier = tierForTps(st.tps);
-            return h('div', {
-              key: `${st.ts}-${idx}`,
-              className: 'dqs-trend-col',
-              title: `${formatShortTime(st.ts)} · ${st.model} · ${st.tps} t/s · ${formatTokens(st.outputTokens, zhFlag)} out`,
-            },
-              h('span', { className: 'dqs-trend-val' }, Math.round(st.tps)),
-              h('div', { className: 'dqs-trend-bar-bg' },
-                h('div', { className: `dqs-trend-bar dqs-bg-${tier}`, style: { height: `${pct}%` } }),
+        const turns = Array.isArray(data?.recentTurns) && data.recentTurns.length > 0
+          ? data.recentTurns
+          : (data?.recentSteps || []).slice(-10).map((s, i) => ({
+              key: `st-${s.ts}-${i}`,
+              model: s.model,
+              startTs: s.startTs || s.ts,
+              endTs: s.ts,
+              tps: s.tps,
+              decodeMs: s.decodeMs || 0,
+              billedInput: s.billedInput || 0,
+              outputTokens: s.outputTokens || 0,
+              totalTokens: s.totalTokens || 0,
+              estCostCny: s.estCostCny || 0,
+              isFallbackPrice: Boolean(s.isFallbackPrice),
+            }));
+        if (turns.length === 0) return h('div', { className: 'dqs-empty' }, t('an.noData'));
+
+        const maxVal = Math.max(...turns.map((x) => x.tps || 0));
+        const yMax = Math.max(100, Math.ceil(maxVal / 50) * 50);
+        const yTicks = [yMax, Math.round(yMax * 0.75), Math.round(yMax * 0.5), Math.round(yMax * 0.25), 0];
+
+        return h('div', { className: 'dqs-barchart-wrap' },
+          // Y-axis scale + dashed gridlines
+          h('div', { className: 'dqs-barchart-grid' },
+            yTicks.map((tick) =>
+              h('div', { key: tick, className: 'dqs-barchart-gridrow' },
+                h('span', { className: 'dqs-barchart-ytick' }, String(tick)),
+                h('span', { className: 'dqs-barchart-gline' }),
               ),
-              h('span', { className: 'dqs-trend-lbl' }, formatShortTime(st.ts)),
-            );
-          }),
+            ),
+          ),
+          // Bars layer aligned over gridlines
+          h('div', { className: 'dqs-barchart-bars' },
+            turns.map((item, idx) => {
+              const pct = Math.max(4, Math.min(100, ((item.tps || 0) / yMax) * 100));
+              const tier = tierForTps(item.tps);
+              const isHot = hoveredBar && hoveredBar.item.key === item.key;
+              return h('div', {
+                key: item.key || idx,
+                className: `dqs-barchart-col${isHot ? ' dqs-barchart-hot' : ''}`,
+                onMouseEnter: (e) => setHoveredBar({ item, rect: e.currentTarget.getBoundingClientRect() }),
+                onMouseLeave: () => setHoveredBar((prev) => (prev && prev.item.key === item.key ? null : prev)),
+              },
+                h('div', { className: 'dqs-barchart-bararea' },
+                  h('div', { className: 'dqs-barchart-barbox', style: { height: `${pct}%` } },
+                    h('span', { className: 'dqs-barchart-val' }, formatTps(item.tps)),
+                    h('div', { className: `dqs-barchart-bar dqs-bg-${tier}` }),
+                  ),
+                ),
+                h('span', { className: 'dqs-barchart-xlbl' }, formatShortTime(item.endTs)),
+              );
+            }),
+          ),
+        );
+      };
+
+      const renderBarHoverCard = () => {
+        if (!hoveredBar || !hoveredBar.item || !hoveredBar.rect) return null;
+        const it = hoveredBar.item;
+        const r = hoveredBar.rect;
+        const cardW = 300;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        let left = r.right + 12;
+        if (left + cardW > vw - 12) left = Math.max(12, r.left - cardW - 12);
+        let top = Math.max(12, Math.min(vh - 220, r.top - 20));
+        const timeText = it.startTs && it.endTs
+          ? `${formatDateTime(it.startTs)}:${pad2(new Date(it.startTs).getSeconds())} – ${formatShortTimeSec(it.endTs)}`
+          : formatDateTime(it.endTs);
+        const durSec = it.decodeMs > 0 ? `${(it.decodeMs / 1000).toFixed(1)}${zhFlag ? '秒' : 's'}` : '—';
+        const priceStr = it.estCostCny != null
+          ? `¥${Number(it.estCostCny).toFixed(2)}${it.isFallbackPrice ? (zhFlag ? ' · 含兜底估价' : ' · est.') : ''}`
+          : '—';
+
+        return ReactDOM.createPortal(
+          h('div', {
+            className: 'dqs-bar-tip',
+            style: { left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${cardW}px` },
+          },
+            h('div', { className: 'dqs-bar-tip-row' },
+              h('span', { className: 'dqs-muted' }, zhFlag ? '时间' : 'Time'),
+              h('span', { className: 'dqs-strong' }, timeText),
+            ),
+            h('div', { className: 'dqs-bar-tip-row' },
+              h('span', { className: 'dqs-muted' }, zhFlag ? '速度' : 'Speed'),
+              h('span', { className: `dqs-tier-${tierForTps(it.tps)} dqs-strong` }, `${formatTps(it.tps)} t/s`),
+            ),
+            h('div', { className: 'dqs-bar-tip-row' },
+              h('span', { className: 'dqs-muted' }, zhFlag ? '模型型号' : 'Model'),
+              h('span', { className: 'dqs-an-mname dqs-strong' },
+                h('span', { className: 'dqs-dot', style: { background: modelColor(it.model) } }),
+                h('span', null, it.model || '—'),
+              ),
+            ),
+            h('div', { className: 'dqs-bar-tip-row' },
+              h('span', { className: 'dqs-muted' }, zhFlag ? 'Token 总消耗' : 'Total tokens'),
+              h('span', { className: 'dqs-bar-tip-stack' },
+                h('span', { className: 'dqs-strong' }, `${formatTokens(it.totalTokens || 0, zhFlag)} token`),
+                h('span', { className: 'dqs-muted dqs-bar-tip-sub' },
+                  zhFlag
+                    ? `(输入 ${formatTokens(it.billedInput || 0, true)} · 输出 ${formatCount(it.outputTokens || 0)})`
+                    : `(in ${formatTokens(it.billedInput || 0, false)} · out ${formatCount(it.outputTokens || 0)})`,
+                ),
+              ),
+            ),
+            h('div', { className: 'dqs-bar-tip-row' },
+              h('span', { className: 'dqs-muted' }, zhFlag ? '生成耗时' : 'Gen time'),
+              h('span', { className: 'dqs-strong' }, durSec),
+            ),
+            h('div', { className: 'dqs-bar-tip-row' },
+              h('span', { className: 'dqs-muted' }, zhFlag ? '预估价格' : 'Est. cost'),
+              h('span', { className: 'dqs-strong' }, priceStr),
+            ),
+          ),
+          document.body,
         );
       };
 
@@ -1988,6 +2187,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dqs-an-flabel' }, t('an.rangeLabel')),
               h('div', { className: 'dqs-seg' },
                 [
+                  ['recent', t('an.rangeRecent')],
                   ['today', t('an.rangeToday')],
                   ['7d', t('an.range7d')],
                   ['month', t('an.rangeMonth')],
@@ -1999,7 +2199,11 @@ window.__ModuleLoader__.load({
                     className: 'dqs-seg-btn',
                     'aria-pressed': range === rg ? 'true' : 'false',
                     'data-active': range === rg ? 'true' : 'false',
-                    onClick: () => setRange(rg),
+                    onClick: () => {
+                      setRange(rg);
+                      if (rg === 'month') setSpeedChartMode('calendar');
+                      else if (rg === 'recent') setSpeedChartMode('trend');
+                    },
                   }, lbl),
                 ),
               ),
@@ -2092,42 +2296,63 @@ window.__ModuleLoader__.load({
                       : h('div', { className: 'dqs-empty-sm' }, t('an.noData')),
 
                     h('div', { className: 'dqs-kpi-strip' },
-                      h('div', { className: 'dqs-kpi' },
-                        h('span', { className: 'dqs-kpi-lbl' }, t('an.maxDaily')),
-                        h('span', { className: 'dqs-kpi-val dqs-tier-low' }, summary.maxDailyTps != null ? formatTps(summary.maxDailyTps) : '—'),
-                      ),
-                      h('div', { className: 'dqs-kpi' },
-                        h('span', { className: 'dqs-kpi-lbl' }, t('an.minDaily')),
-                        h('span', { className: 'dqs-kpi-val dqs-tier-high' }, summary.minDailyTps != null ? formatTps(summary.minDailyTps) : '—'),
-                      ),
-                      h('div', { className: 'dqs-kpi' },
-                        h('span', { className: 'dqs-kpi-lbl' }, t('an.latestDaily')),
-                        h('span', { className: `dqs-kpi-val dqs-tier-${tierForTps(summary.latestDailyTps)}` },
-                          summary.latestDailyTps != null ? formatTps(summary.latestDailyTps) : '—',
-                        ),
-                      ),
+                      speedChartMode === 'trend'
+                        ? h(Fragment, null,
+                            h('div', { className: 'dqs-kpi' },
+                              h('span', { className: 'dqs-kpi-lbl' }, zhFlag ? '峰值' : 'Peak'),
+                              h('span', { className: 'dqs-kpi-val dqs-tier-low' }, summary.peakTurnTps != null ? formatTps(summary.peakTurnTps) : '—'),
+                            ),
+                            h('div', { className: 'dqs-kpi' },
+                              h('span', { className: 'dqs-kpi-lbl' }, zhFlag ? '最低' : 'Low'),
+                              h('span', { className: 'dqs-kpi-val dqs-tier-mid' }, summary.minTurnTps != null ? formatTps(summary.minTurnTps) : '—'),
+                            ),
+                            h('div', { className: 'dqs-kpi' },
+                              h('span', { className: 'dqs-kpi-lbl' }, zhFlag ? '最新' : 'Latest'),
+                              h('span', { className: `dqs-kpi-val dqs-tier-${tierForTps(summary.latestTurnTps)}` },
+                                summary.latestTurnTps != null ? formatTps(summary.latestTurnTps) : '—',
+                              ),
+                            ),
+                          )
+                        : h(Fragment, null,
+                            h('div', { className: 'dqs-kpi' },
+                              h('span', { className: 'dqs-kpi-lbl' }, t('an.maxDaily')),
+                              h('span', { className: 'dqs-kpi-val dqs-tier-low' }, summary.maxDailyTps != null ? formatTps(summary.maxDailyTps) : '—'),
+                            ),
+                            h('div', { className: 'dqs-kpi' },
+                              h('span', { className: 'dqs-kpi-lbl' }, t('an.minDaily')),
+                              h('span', { className: 'dqs-kpi-val dqs-tier-high' }, summary.minDailyTps != null ? formatTps(summary.minDailyTps) : '—'),
+                            ),
+                            h('div', { className: 'dqs-kpi' },
+                              h('span', { className: 'dqs-kpi-lbl' }, t('an.latestDaily')),
+                              h('span', { className: `dqs-kpi-val dqs-tier-${tierForTps(summary.latestDailyTps)}` },
+                                summary.latestDailyTps != null ? formatTps(summary.latestDailyTps) : '—',
+                              ),
+                            ),
+                          ),
                     ),
                   ),
 
                   h('div', { className: 'dqs-an-right' },
                     h('div', { className: 'dqs-an-right-head' },
                       h('span', { className: 'dqs-an-rtitle' },
-                        speedChartMode === 'calendar' ? t('an.calTitle') : t('an.trendTitle'),
+                        speedChartMode === 'calendar'
+                          ? t('an.calTitle')
+                          : (zhFlag ? `最近 ${(data?.recentTurns || []).length || 10} 轮 · 生成速度` : `Last ${(data?.recentTurns || []).length || 10} turns · Speed`),
                       ),
                       h('div', { className: 'dqs-an-rctrls' },
                         h('div', { className: 'dqs-seg' },
                           h('button', {
                             type: 'button',
                             className: 'dqs-seg-btn',
-                            'data-active': speedChartMode === 'calendar' ? 'true' : 'false',
-                            onClick: () => setSpeedChartMode('calendar'),
-                          }, t('an.viewCal')),
+                            'data-active': speedChartMode === 'trend' ? 'true' : 'false',
+                            onClick: () => setSpeedChartMode('trend'),
+                          }, zhFlag ? '柱图' : 'Bars'),
                           h('button', {
                             type: 'button',
                             className: 'dqs-seg-btn',
-                            'data-active': speedChartMode === 'trend' ? 'true' : 'false',
-                            onClick: () => setSpeedChartMode('trend'),
-                          }, t('an.viewTrend')),
+                            'data-active': speedChartMode === 'calendar' ? 'true' : 'false',
+                            onClick: () => setSpeedChartMode('calendar'),
+                          }, t('an.viewCal')),
                         ),
                         speedChartMode === 'calendar'
                           ? h('div', { className: 'dqs-month-nav' },
@@ -2135,7 +2360,9 @@ window.__ModuleLoader__.load({
                               h('span', { className: 'dqs-month-lbl' }, monthTitle),
                               h('button', { type: 'button', className: 'dqs-mini-btn', 'aria-label': zhFlag ? '下个月' : 'Next month', onClick: () => setMonth((m) => shiftMonth(m, 1)) }, '›'),
                             )
-                          : null,
+                          : (summary.spanStartTs
+                              ? h('span', { className: 'dqs-muted dqs-span-lbl' }, formatTimeSpanRange(summary.spanStartTs, summary.spanEndTs))
+                              : null),
                       ),
                     ),
                     speedChartMode === 'calendar' ? renderSpeedCalendar() : renderSpeedTrend(),
@@ -2269,6 +2496,7 @@ window.__ModuleLoader__.load({
                     ),
                   ),
           ),
+          renderBarHoverCard(),
         ),
         document.body,
       );
@@ -2351,6 +2579,14 @@ window.__ModuleLoader__.load({
               ),
             ),
             h('div', { className: 'dqs-gear-sep' }),
+            h('label', { className: 'dqs-gear-item' },
+              h('input', {
+                type: 'checkbox',
+                checked: Boolean(settings.turnRateLineEnabled),
+                onChange: (e) => { void store.updateSettings({ turnRateLineEnabled: e.currentTarget.checked }); },
+              }),
+              h('span', null, t('sec.turnRateLine')),
+            ),
             h('label', { className: 'dqs-gear-item' },
               h('input', {
                 type: 'checkbox',
@@ -2572,7 +2808,7 @@ window.__ModuleLoader__.load({
               className: 'dqs-dock-btn',
               title: `${tipParts.join(' · ')} — ${t('dock.speedTip')}`,
               'aria-expanded': activeModal?.kind === 'analytics' && activeModal.view === 'speed' ? 'true' : 'false',
-              onClick: (e) => toggleAnalytics('speed', 'all', 'month', e),
+              onClick: (e) => toggleAnalytics('speed', 'recent', 'recent', e),
             },
               showSpd ? h('span', { className: `dqs-tier-${tier} dqs-strong` }, `⚡${formatTpsInt(liveTps)}t/s`) : null,
               showSpd && showTtft ? h('span', { className: 'dqs-dock-dot', 'aria-hidden': 'true' }, '·') : null,
@@ -2742,11 +2978,128 @@ window.__ModuleLoader__.load({
     }
 
     /* =========================================================================
+     * 5b. Per-Turn Answer Footer Rate & Cost Line (conversation.chat.turnTail)
+     * ======================================================================= */
+    function TurnRateFooter({ store, turn, sessionId, useChat = noopHook, useProjection = noopHook, useSessions = noopHook, t: tProp }) {
+      const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+      const t = React.useMemo(() => createFallbackT(tProp), [tProp]);
+      const zhFlag = isZhLocale(t);
+      const settings = state.settings;
+
+      const settledNodes = useChat((s) => s?.legacy?.nodes);
+      const projectedStats = useProjection('sessionStats');
+      const usage = useProjection('tokenUsage');
+      const cwd = useSessions((s) => (sessionId ? s?.byId?.[sessionId]?.cwd : '')) || '';
+
+      const dockKey = `${sessionId || ''}|${cwd || ''}`;
+      const dockSummary = state.dockSummaryByKey[dockKey] || null;
+      const hostTurn = dockSummary?.sessionTurns?.[String(turn)] || null;
+
+      // Live fallback from settledNodes for the active turn right when it finishes
+      const liveTurn = React.useMemo(() => {
+        if (!Array.isArray(settledNodes) || turn == null) return null;
+        let segments = 0;
+        let decodeMs = 0;
+        let decodeTokens = 0;
+        let ttftMs = null;
+        let peakTps = null;
+        let endTs = 0;
+        for (const n of settledNodes) {
+          if (n.kind !== 'assistant' || n.turn !== turn) continue;
+          segments += 1;
+          const timing = n.timing;
+          if (timing?.completedTime && timing.completedTime > endTs) endTs = timing.completedTime;
+          if (ttftMs === null && timing?.stepStartTime != null && timing?.firstTokenTime != null) {
+            ttftMs = Math.max(0, timing.firstTokenTime - timing.stepStartTime);
+          }
+          const outTok = typeof n.usage?.outputTokens === 'number' ? n.usage.outputTokens : 0;
+          if (timing?.firstTokenTime != null && timing?.completedTime != null && outTok > 0) {
+            const dms = Math.max(0, timing.completedTime - timing.firstTokenTime);
+            if (dms >= 50) {
+              const stps = outTok / (dms / 1000);
+              if (Number.isFinite(stps) && stps > 0 && stps < 2000) {
+                decodeMs += dms;
+                decodeTokens += outTok;
+                if (peakTps === null || stps > peakTps) peakTps = stps;
+              }
+            }
+          }
+        }
+        if (segments === 0) return null;
+        return {
+          segments,
+          decodeMs,
+          outputTokens: decodeTokens,
+          ttftMs,
+          avgTps: decodeMs > 0 ? Math.round((decodeTokens / (decodeMs / 1000)) * 10) / 10 : null,
+          peakTps: peakTps != null ? Math.round(peakTps * 10) / 10 : null,
+          endTs,
+        };
+      }, [settledNodes, turn]);
+
+      if (!settings.enabled || !settings.turnRateLineEnabled) return null;
+
+      const avgTps = hostTurn?.avgTps ?? liveTurn?.avgTps ?? null;
+      const peakTps = hostTurn?.peakTps ?? liveTurn?.peakTps ?? null;
+      const ttftMs = hostTurn?.ttftMs ?? liveTurn?.ttftMs ?? null;
+      const outTok = hostTurn?.outputTokens ?? liveTurn?.outputTokens ?? 0;
+      const decodeMs = hostTurn?.decodeMs ?? liveTurn?.decodeMs ?? 0;
+      const segments = hostTurn?.segments ?? liveTurn?.segments ?? 0;
+      const endTs = hostTurn?.endTs ?? liveTurn?.endTs ?? 0;
+      const modelName = hostTurn?.model || '';
+      const turnTotalTokens = hostTurn?.totalTokens ?? 0;
+      const estCost = hostTurn?.estCostCny;
+
+      if (avgTps == null && outTok === 0 && segments === 0) return null;
+
+      const sessAvgTps = projectedStats && projectedStats.decodeMs > 0
+        ? Math.round((projectedStats.decodeTokens / (projectedStats.decodeMs / 1000)) * 10) / 10
+        : (dockSummary?.session?.avgTps ?? null);
+      const cumTokens = turnTotalTokens || (usage ? (billedInputTokens(usage) + (usage.outputTokens || 0)) : 0);
+
+      const parts = [];
+      if (modelName || avgTps != null) {
+        parts.push(
+          `${modelName ? `${modelName} ` : ''}${avgTps != null ? `${formatTps(avgTps)} token/s${zhFlag ? '(本轮)' : ' (turn)'}` : ''}`.trim(),
+        );
+      }
+      parts.push(zhFlag
+        ? `首字 ${ttftMs != null ? formatDuration(ttftMs) : '-s'}`
+        : `TTFT ${ttftMs != null ? formatDuration(ttftMs) : '-s'}`);
+      if (outTok > 0 && decodeMs > 0) {
+        parts.push(zhFlag
+          ? `输出 ${formatCount(outTok)} token / 生成 ${(decodeMs / 1000).toFixed(1)}s`
+          : `Out ${formatCount(outTok)} tok / ${(decodeMs / 1000).toFixed(1)}s`);
+      }
+      if (segments > 0) {
+        const segTxt = zhFlag ? `${segments} 段` : `${segments} steps`;
+        parts.push(peakTps != null ? `${segTxt} / ${zhFlag ? '峰' : 'peak'} ${formatTps(peakTps)} token/s` : segTxt);
+      }
+      if (sessAvgTps != null) {
+        parts.push(zhFlag ? `会话均 ${formatTps(sessAvgTps)} token/s` : `Sess avg ${formatTps(sessAvgTps)} tok/s`);
+      }
+      if (cumTokens > 0) {
+        parts.push(zhFlag ? `累计 ${formatTokens(cumTokens, true)} token` : `Total ${formatTokens(cumTokens, false)} tok`);
+      }
+      if (typeof estCost === 'number' && Number.isFinite(estCost) && estCost > 0) {
+        parts.push(zhFlag ? `预估费用 ¥${estCost.toFixed(2)}` : `Est. ¥${estCost.toFixed(2)}`);
+      }
+      if (endTs > 0) {
+        parts.push(`⏱ ${formatFullDateTimeSec(endTs, zhFlag)}`);
+      }
+
+      return h('div', { className: 'dqs-turn-rate', 'data-dsh-turn-rate': String(turn) },
+        h('span', { className: `dqs-turn-bolt dqs-tier-${tierForTps(avgTps)}` }, '⚡'),
+        h('span', null, parts.join(' · ')),
+      );
+    }
+
+    /* =========================================================================
      * 6. Settings Card (Settings → Plugins → Quota & status bar)
      * ======================================================================= */
     const TEMPLATE_VARS = [
       'tps', 'tpsLatest', 'tpsAvg', 'ttft', 'cache', 'input', 'output', 'turns', 'steps', 'llm', 'tool',
-      'model', 'provider', 'plan', 'quota', 'quota5h', 'quota7d', 'remain5h', 'remain7d', 'balance',
+      'model', 'provider', 'plan', 'tier', 'resetCards', 'quota', 'quota5h', 'quota7d', 'remain5h', 'remain7d', 'balance',
     ];
 
     const PRESET_TEMPLATES = {
@@ -2782,6 +3135,7 @@ window.__ModuleLoader__.load({
       const tplRef = React.useRef(null);
 
       const [expandedProv, setExpandedProv] = React.useState('');
+      const [showAllExtensible, setShowAllExtensible] = React.useState(false);
       const [keyDrafts, setKeyDrafts] = React.useState({});
       const [urlDrafts, setUrlDrafts] = React.useState({});
       const [patternDrafts, setPatternDrafts] = React.useState({});
@@ -3123,6 +3477,23 @@ window.__ModuleLoader__.load({
 
                     h('div', { className: 'dqs-row' },
                       h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.turnRateLine')),
+                        h('span', { className: 'dqs-hint' }, t('sec.turnRateLineHint')),
+                      ),
+                      h('label', { className: 'dqs-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          'aria-label': t('sec.turnRateLine'),
+                          checked: settings.turnRateLineEnabled !== false,
+                          disabled: busy,
+                          onChange: (e) => { void savePatch({ turnRateLineEnabled: e.currentTarget.checked }); },
+                        }),
+                        h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
                         h('span', { className: 'dqs-label' }, t('sec.replaceNative')),
                         h('span', { className: 'dqs-hint' }, t('sec.replaceNativeHint')),
                       ),
@@ -3356,11 +3727,15 @@ window.__ModuleLoader__.load({
                         : null,
                     ),
 
-                    h('div', { className: 'dqs-prov-list' },
-                      state.adapters.map((a) => {
+                    (() => {
+                      const activeAdapters = state.adapters.filter((a) => a.hasCredential || a.isDshDynamic || a.isCustom || a.isDropin);
+                      const extensibleAdapters = state.adapters.filter((a) => !a.hasCredential && !a.isDshDynamic && !a.isCustom && !a.isDropin);
+
+                      const renderAdapterCard = (a, isDetectedActive) => {
                         const isExpanded = expandedProv === a.id;
                         const testSnap = testResults[a.id];
                         const tierText = t(`tier.${a.tier}`);
+                        const managedByDshOrLocal = isDetectedActive && !a.storedCredential?.configured && !a.isCustom;
                         return h('div', { key: a.id, className: 'dqs-prov-item', 'data-enabled': a.enabled ? 'true' : 'false' },
                           h('div', { className: 'dqs-prov-head' },
                             h('div', { className: 'dqs-prov-meta' },
@@ -3388,7 +3763,9 @@ window.__ModuleLoader__.load({
                                 type: 'button',
                                 className: 'dqs-mini-btn',
                                 onClick: () => setExpandedProv(isExpanded ? '' : a.id),
-                              }, isExpanded ? t('prov.close') : t('prov.config')),
+                              }, isExpanded
+                                ? t('prov.close')
+                                : (managedByDshOrLocal ? (zhFlag ? '高级覆盖' : 'Overrides') : t('prov.config'))),
                               h('label', { className: 'dqs-toggle' },
                                 h('input', {
                                   type: 'checkbox',
@@ -3414,45 +3791,51 @@ window.__ModuleLoader__.load({
 
                           isExpanded
                             ? h('div', { className: 'dqs-prov-drawer' },
-                                a.credentialRef && a.credentialRef.startsWith('QUOTA_')
-                                  ? h('div', { className: 'dqs-field' },
-                                      h('label', { className: 'dqs-field-label' },
-                                        `${t('prov.apiKeyLabel')} (${a.credentialRef})`,
-                                        a.storedCredential?.configured
-                                          ? h('span', { className: 'dqs-tier-low' }, ` · ${t('prov.keySaved')} (${a.storedCredential.preview})`)
-                                          : null,
-                                      ),
-                                      h('div', { className: 'dqs-inline' },
-                                        h('input', {
-                                          type: 'password',
-                                          className: 'dqs-input',
-                                          value: keyDrafts[a.id] || '',
-                                          placeholder: t('prov.apiKeyPlaceholder'),
-                                          onChange: (e) => setKeyDrafts((p) => ({ ...p, [a.id]: e.currentTarget.value })),
-                                        }),
-                                        h('button', {
-                                          type: 'button',
-                                          className: 'dqs-mini-btn',
-                                          disabled: busy || !(keyDrafts[a.id] || '').trim(),
-                                          onClick: () => { void saveProviderKey(a, false); },
-                                        }, t('prov.saveKey')),
-                                        a.storedCredential?.configured
-                                          ? h('button', {
+                                managedByDshOrLocal
+                                  ? h('div', { className: 'dqs-hint' },
+                                      zhFlag
+                                        ? `当前已自动复用 ${a.detectedSource}，无需重复填写密钥；仅在需改用自定义代理端点或额外模型正则时才填写下方覆盖项。`
+                                        : `Automatically reusing ${a.detectedSource} — no duplicate key needed. Use fields below only for custom endpoint or regex overrides.`,
+                                    )
+                                  : (a.credentialRef && a.credentialRef.startsWith('QUOTA_')
+                                      ? h('div', { className: 'dqs-field' },
+                                          h('label', { className: 'dqs-field-label' },
+                                            `${t('prov.apiKeyLabel')} (${a.credentialRef})`,
+                                            a.storedCredential?.configured
+                                              ? h('span', { className: 'dqs-tier-low' }, ` · ${t('prov.keySaved')} (${a.storedCredential.preview})`)
+                                              : null,
+                                          ),
+                                          h('div', { className: 'dqs-inline' },
+                                            h('input', {
+                                              type: 'password',
+                                              className: 'dqs-input',
+                                              value: keyDrafts[a.id] || '',
+                                              placeholder: t('prov.apiKeyPlaceholder'),
+                                              onChange: (e) => setKeyDrafts((p) => ({ ...p, [a.id]: e.currentTarget.value })),
+                                            }),
+                                            h('button', {
                                               type: 'button',
                                               className: 'dqs-mini-btn',
-                                              disabled: busy,
-                                              onClick: () => { void saveProviderKey(a, true); },
-                                            }, t('prov.clearKey'))
-                                          : null,
-                                      ),
-                                    )
-                                  : a.credentialRef
-                                    ? h('div', { className: 'dqs-hint' },
-                                        zhFlag
-                                          ? `凭据 ${a.credentialRef} 由 DSH「设置 → 模型」统一管理，插件只读复用。`
-                                          : `Credential ${a.credentialRef} is managed in DSH Settings → Models (read-only here).`,
-                                      )
-                                    : null,
+                                              disabled: busy || !(keyDrafts[a.id] || '').trim(),
+                                              onClick: () => { void saveProviderKey(a, false); },
+                                            }, t('prov.saveKey')),
+                                            a.storedCredential?.configured
+                                              ? h('button', {
+                                                  type: 'button',
+                                                  className: 'dqs-mini-btn',
+                                                  disabled: busy,
+                                                  onClick: () => { void saveProviderKey(a, true); },
+                                                }, t('prov.clearKey'))
+                                              : null,
+                                          ),
+                                        )
+                                      : (a.credentialRef
+                                          ? h('div', { className: 'dqs-hint' },
+                                              zhFlag
+                                                ? `凭据 ${a.credentialRef} 由 DSH「设置 → 模型」统一管理，插件只读复用。`
+                                                : `Credential ${a.credentialRef} is managed in DSH Settings → Models (read-only here).`,
+                                            )
+                                          : null)),
                                 h('div', { className: 'dqs-field' },
                                   h('label', { className: 'dqs-field-label' }, t('prov.baseUrlLabel')),
                                   h('input', {
@@ -3484,8 +3867,39 @@ window.__ModuleLoader__.load({
                               )
                             : null,
                         );
-                      }),
-                    ),
+                      };
+
+                      return h(Fragment, null,
+                        h('div', { className: 'dqs-prov-sec-title' },
+                          zhFlag
+                            ? `当前已接入数据源（来自 DSH 配置与本机自动发现 · ${activeAdapters.length}）`
+                            : `Active sources (synced from DSH & local CLI · ${activeAdapters.length})`,
+                        ),
+                        h('div', { className: 'dqs-prov-list' },
+                          activeAdapters.map((a) => renderAdapterCard(a, true)),
+                        ),
+                        extensibleAdapters.length > 0
+                          ? h('div', { className: 'dqs-ext-group' },
+                              h('button', {
+                                type: 'button',
+                                className: 'dqs-ext-toggle',
+                                'aria-expanded': showAllExtensible ? 'true' : 'false',
+                                onClick: () => setShowAllExtensible((v) => !v),
+                              },
+                                `${showAllExtensible ? '▾' : '▸'} `,
+                                zhFlag
+                                  ? `其他内置可扩展供应商（${extensibleAdapters.length} 个未在 DSH 配置，按需展开）`
+                                  : `Other built-in extensible providers (${extensibleAdapters.length} unconfigured)`,
+                              ),
+                              showAllExtensible
+                                ? h('div', { className: 'dqs-prov-list' },
+                                    extensibleAdapters.map((a) => renderAdapterCard(a, false)),
+                                  )
+                                : null,
+                            )
+                          : null,
+                      );
+                    })(),
                   )
                 : null,
 
@@ -3879,8 +4293,14 @@ window.__ModuleLoader__.load({
 .dqs-popover{padding:14px 16px 12px}
 .dqs-analytics-pop{padding:14px 16px 14px}
 .dqs-pop-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.dqs-pop-title-wrap{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .dqs-pop-head-right{display:flex;align-items:center;gap:6px;flex:none}
 .dqs-pop-title{font-size:13.5px;font-weight:700;color:var(--dsw-alias-label-primary);line-height:1.4}
+.dqs-badge-tier{
+  color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));
+  border-color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));
+  font-weight:600;
+}
 .dqs-pop-source{
   flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);
   padding:1px 6px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);
@@ -4184,6 +4604,72 @@ window.__ModuleLoader__.load({
 }
 .dqs-mini-btn:disabled,.dqs-btn:disabled{opacity:.45;cursor:default}
 
+/* Y-axis Speed Bar Chart & Floating Hover Detail Card (Screenshot 1) */
+.dqs-span-lbl{font-size:11px;white-space:nowrap}
+.dqs-barchart-wrap{
+  position:relative;height:256px;margin-top:8px;padding:12px 6px 24px 36px;box-sizing:border-box;
+}
+.dqs-barchart-grid{
+  position:absolute;inset:12px 6px 26px 0;
+  display:flex;flex-direction:column;justify-content:space-between;pointer-events:none;
+}
+.dqs-barchart-gridrow{display:flex;align-items:center;gap:8px;height:0}
+.dqs-barchart-ytick{width:28px;text-align:right;font-size:10.5px;color:var(--dsw-alias-label-tertiary)}
+.dqs-barchart-gline{flex:1;border-top:1px dashed var(--dsw-alias-border-l2)}
+.dqs-barchart-bars{
+  position:relative;z-index:1;height:100%;display:flex;align-items:stretch;gap:8px;
+}
+.dqs-barchart-col{
+  flex:1;min-width:26px;display:flex;flex-direction:column;align-items:center;cursor:pointer;
+}
+.dqs-barchart-bararea{
+  flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center;
+}
+.dqs-barchart-barbox{
+  position:relative;width:16px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+  transition:transform .12s ease;
+}
+.dqs-barchart-col.dqs-barchart-hot .dqs-barchart-barbox{transform:scaleX(1.16)}
+.dqs-barchart-val{
+  position:absolute;bottom:100%;margin-bottom:4px;font-size:10.5px;font-weight:600;
+  color:var(--dsw-alias-label-secondary);white-space:nowrap;
+}
+.dqs-barchart-bar{width:100%;height:100%;min-height:4px;border-radius:5px 5px 2px 2px}
+.dqs-barchart-xlbl{
+  margin-top:6px;font-size:10px;color:var(--dsw-alias-label-tertiary);white-space:nowrap;
+}
+.dqs-bar-tip{
+  position:fixed;z-index:1300;box-sizing:border-box;padding:10px 13px;pointer-events:none;
+  border-radius:var(--dsw-radius-md,10px);border:1px solid var(--dsw-alias-border-l1);
+  background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));
+  box-shadow:var(--dsw-elevation-prominent,var(--dsw-shadow-lv3));
+  color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.5;
+  display:flex;flex-direction:column;gap:5px;font-variant-numeric:tabular-nums;
+}
+.dqs-bar-tip-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.dqs-bar-tip-stack{display:flex;flex-direction:column;align-items:flex-end}
+.dqs-bar-tip-sub{font-size:11px}
+
+/* Per-turn answer footer rate line (conversation.chat.turnTail) */
+.dqs-turn-rate{
+  display:flex;align-items:baseline;gap:5px;flex-wrap:wrap;
+  margin:4px 0 2px;font-size:12px;line-height:1.55;
+  color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;
+}
+.dqs-turn-bolt{font-size:12px;flex:none}
+
+/* Providers section grouping */
+.dqs-prov-sec-title{
+  margin-top:12px;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);
+}
+.dqs-ext-group{margin-top:12px}
+.dqs-ext-toggle{
+  appearance:none;width:100%;text-align:left;padding:8px 10px;border-radius:8px;
+  border:1px dashed var(--dsw-alias-border-l2);background:transparent;
+  color:var(--dsw-alias-label-secondary);font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;
+}
+.dqs-ext-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+
 /* Providers list */
 .dqs-dsh-sync-banner{
   margin-top:8px;padding:10px 12px;border-radius:10px;
@@ -4300,6 +4786,15 @@ window.__ModuleLoader__.load({
           locale: LOCALE_NS,
           inject: () => ({ store, modelDirectories: getModelDirectories() }),
         }, DockStatusbar));
+
+        // 3b. Per-Turn Answer Footer Rate & Cost Line below completed assistant turns
+        ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+          name: 'conversation.chat.turnTail',
+          id: 'quota-turn-rate',
+          order: 10,
+          locale: LOCALE_NS,
+          inject: () => ({ store }),
+        }, TurnRateFooter));
 
         // 4. Shadow DSH native activity/usage (priority 0) and optionally co-installed
         //    dsh-statusbar-config stats (priority -1) independently with priority -10.

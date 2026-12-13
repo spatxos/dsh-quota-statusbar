@@ -632,7 +632,13 @@ async function fetchCustomJson(adapter, def, headers, { signal, fetchImpl, sourc
   const balNum = toNumber(getByDotPath(body, p.balance));
   const currencyVal = getByDotPath(body, p.currency);
   const planName = getByDotPath(body, p.planName);
+  const planTier = getByDotPath(body, p.planTier);
   const validEnd = getByDotPath(body, p.planValidEnd);
+  const resetAvail = toNumber(getByDotPath(body, p.resetCardsAvailable));
+  const resetCards = resetAvail !== null && resetAvail >= 0
+    ? { available: Math.round(resetAvail), fiveHourAvailable: Math.round(resetAvail), weeklyAvailable: 0, nextExpireAt: null, recentExpiredCount: 0, cards: [] }
+    : null;
+  const tierStr = typeof planTier === 'string' && planTier.trim() ? planTier.trim().slice(0, 24) : '';
 
   if (windows.length > 0) {
     return buildStatusSnapshot(adapter, {
@@ -641,12 +647,15 @@ async function fetchCustomJson(adapter, def, headers, { signal, fetchImpl, sourc
       source,
       plan: {
         productName: typeof planName === 'string' && planName ? planName : def.name,
+        tier: tierStr.toLowerCase(),
+        tierLabel: tierStr,
         version: '',
-        level: '',
+        level: tierStr.toLowerCase(),
         validEnd: typeof validEnd === 'string' ? validEnd : '',
         renewAt: '',
       },
       windows,
+      resetCards,
       coverage: def.name,
       coverageEn: def.name,
       note: def.note || '自定义 HTTP 额度适配器。单击胶囊立即刷新。',

@@ -371,8 +371,11 @@ export class QuotaRegistryService {
    */
   async getQuota({ provider = '', model = '', adapterId = '', reason = 'poll', signal } = {}) {
     const defaultSel = this.getDefaultModel ? this.getDefaultModel() : null;
-    const effProvider = String(provider || defaultSel?.provider || '').trim();
-    const effModel = String(model || defaultSel?.model || '').trim();
+    // CRITICAL: When an explicit adapterId is requested (e.g. Settings "Test" or manual popover peek)
+    // without an explicit provider, NEVER inherit defaultSel.provider (e.g. zai-coding-cn), or the tested
+    // adapter's matchCtx would carry an unrelated provider's profile!
+    const effProvider = String(provider || (!adapterId ? defaultSel?.provider : '') || '').trim();
+    const effModel = String(model || (!adapterId ? defaultSel?.model : '') || '').trim();
     const settings = this.settingsStore.get();
     const now = this.now();
 

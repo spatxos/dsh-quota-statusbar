@@ -16,6 +16,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { resolveDshHome } from './settings.js';
+import { estimateUsageCostCny } from './pricing.js';
 
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 const MAX_SESSION_FILE_BYTES = 64 * 1024 * 1024;
@@ -174,8 +175,17 @@ export function parseSessionEventsText(chunks, fallbackMeta = {}) {
         const decodeMs = firstToken && ts > firstToken ? ts - firstToken : 0;
         const tps = decodeMs >= 50 && output > 0 ? output / (decodeMs / 1000) : null;
 
+        const est = estimateUsageCostCny({
+          model: activeModel || 'unknown',
+          uncachedInput,
+          cacheRead,
+          cacheWrite,
+          output,
+        });
+
         steps.push({
           ts: ts || createdAt,
+          stepStartTs: stepStart || ts || createdAt,
           day: localDayKey(ts || createdAt),
           sessionId,
           cwd,
@@ -193,6 +203,8 @@ export function parseSessionEventsText(chunks, fallbackMeta = {}) {
           ttftMs,
           decodeMs,
           tps: tps !== null && Number.isFinite(tps) && tps < 2000 ? round1(tps) : null,
+          estCostCny: est.costCny,
+          isFallbackPrice: est.isFallback,
         });
         continue;
       }
@@ -517,6 +529,80 @@ export class SessionAnalyticsService {
       toolMs: b.toolMs,
     });
 
+    // Build per-turn summaries for the active session (powers the per-turn answer footer line!)
+    const sessionTurns = {};
+    if (sessionId) {
+      const curSessionObj = sessions.find((s) => s.sessionId === sessionId);
+      if (curSessionObj) {
+        const turnMap = new Map();
+        for (const st of curSessionObj.steps) {
+          if (!st.turn) continue;
+          let rec = turnMap.get(st.turn);
+          if (!rec) {
+            rec = {
+              turn: st.turn,
+              model: st.model,
+              provider: st.provider,
+              startTs: st.stepStartTs || st.ts,
+              endTs: st.ts,
+              segments: 0,
+              decodeMs: 0,
+              decodeTokens: 0,
+              llmMs: 0,
+              ttftMs: null,
+              peakTps: null,
+              billedInput: 0,
+              cacheRead: 0,
+              outputTokens: 0,
+              totalTokens: 0,
+              estCostCny: 0,
+              isFallbackPrice: false,
+            };
+            turnMap.set(st.turn, rec);
+          }
+          rec.model = st.model || rec.model;
+          rec.provider = st.provider || rec.provider;
+          if ((st.stepStartTs || st.ts) < rec.startTs) rec.startTs = st.stepStartTs || st.ts;
+          if (st.ts > rec.endTs) rec.endTs = st.ts;
+          rec.segments += 1;
+          rec.llmMs += st.llmMs;
+          if (rec.ttftMs === null && st.ttftMs !== null) rec.ttftMs = st.ttftMs;
+          if (st.tps !== null && st.decodeMs > 0 && st.output > 0) {
+            rec.decodeMs += st.decodeMs;
+            rec.decodeTokens += st.output;
+            if (rec.peakTps === null || st.tps > rec.peakTps) rec.peakTps = st.tps;
+          }
+          rec.billedInput += st.billedInput;
+          rec.cacheRead += st.cacheRead;
+          rec.outputTokens += st.output;
+          rec.totalTokens += st.total;
+          rec.estCostCny += st.estCostCny || 0;
+          if (st.isFallbackPrice) rec.isFallbackPrice = true;
+        }
+        for (const [tNum, rec] of turnMap.entries()) {
+          sessionTurns[String(tNum)] = {
+            turn: tNum,
+            model: rec.model,
+            provider: rec.provider,
+            startTs: rec.startTs,
+            endTs: rec.endTs,
+            segments: rec.segments,
+            decodeMs: rec.decodeMs,
+            llmMs: rec.llmMs,
+            ttftMs: rec.ttftMs,
+            avgTps: rec.decodeMs > 0 ? round1(rec.decodeTokens / (rec.decodeMs / 1000)) : null,
+            peakTps: rec.peakTps,
+            billedInput: rec.billedInput,
+            cacheRead: rec.cacheRead,
+            outputTokens: rec.outputTokens,
+            totalTokens: rec.totalTokens,
+            estCostCny: Math.round(rec.estCostCny * 100) / 100,
+            isFallbackPrice: rec.isFallbackPrice,
+          };
+        }
+      }
+    }
+
     return {
       todayKey,
       sessionId,
@@ -525,6 +611,7 @@ export class SessionAnalyticsService {
       today: finalize(today),
       project: finalize(project),
       all: finalize(all),
+      sessionTurns,
       scannedSessions: sessions.length,
       updatedAt: now,
     };
@@ -750,16 +837,102 @@ export class SessionAnalyticsService {
     const minDailyTps = validDailyTps.length ? Math.min(...validDailyTps.map((d) => d.avgTps)) : null;
     const latestDailyTps = validDailyTps.length ? validDailyTps[validDailyTps.length - 1].avgTps : null;
 
+    // Build recent per-turn bars (last 10 turns, matching ZCode "最近 10 轮 · 生成速度" bar chart + hover detail!)
+    const turnGroups = new Map();
+    for (const st of filteredSteps) {
+      const tKey = `${st.sessionId || 's'}::${st.turn || st.ts}`;
+      let grp = turnGroups.get(tKey);
+      if (!grp) {
+        grp = {
+          key: tKey,
+          sessionId: st.sessionId,
+          turn: st.turn,
+          model: st.model,
+          provider: st.provider,
+          startTs: st.stepStartTs || st.ts,
+          endTs: st.ts,
+          segments: 0,
+          decodeMs: 0,
+          decodeTokens: 0,
+          llmMs: 0,
+          ttftMs: null,
+          peakTps: null,
+          billedInput: 0,
+          cacheRead: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          estCostCny: 0,
+          isFallbackPrice: false,
+        };
+        turnGroups.set(tKey, grp);
+      }
+      grp.model = st.model || grp.model;
+      grp.provider = st.provider || grp.provider;
+      if ((st.stepStartTs || st.ts) < grp.startTs) grp.startTs = st.stepStartTs || st.ts;
+      if (st.ts > grp.endTs) grp.endTs = st.ts;
+      grp.segments += 1;
+      grp.llmMs += st.llmMs;
+      if (grp.ttftMs === null && st.ttftMs !== null) grp.ttftMs = st.ttftMs;
+      if (st.tps !== null && st.decodeMs > 0 && st.output > 0) {
+        grp.decodeMs += st.decodeMs;
+        grp.decodeTokens += st.output;
+        if (grp.peakTps === null || st.tps > grp.peakTps) grp.peakTps = st.tps;
+      }
+      grp.billedInput += st.billedInput;
+      grp.cacheRead += st.cacheRead;
+      grp.outputTokens += st.output;
+      grp.totalTokens += st.total;
+      grp.estCostCny += st.estCostCny || 0;
+      if (st.isFallbackPrice) grp.isFallbackPrice = true;
+    }
+
+    const recentTurns = [...turnGroups.values()]
+      .filter((g) => g.decodeMs > 0 && g.decodeTokens > 0)
+      .sort((a, b) => a.endTs - b.endTs)
+      .slice(-10)
+      .map((g) => ({
+        key: g.key,
+        turn: g.turn,
+        model: g.model,
+        provider: g.provider,
+        startTs: g.startTs,
+        endTs: g.endTs,
+        segments: g.segments,
+        decodeMs: g.decodeMs,
+        llmMs: g.llmMs,
+        ttftMs: g.ttftMs,
+        tps: round1(g.decodeTokens / (g.decodeMs / 1000)),
+        peakTps: g.peakTps,
+        billedInput: g.billedInput,
+        cacheRead: g.cacheRead,
+        outputTokens: g.outputTokens,
+        totalTokens: g.totalTokens,
+        estCostCny: Math.round(g.estCostCny * 100) / 100,
+        isFallbackPrice: g.isFallbackPrice,
+      }));
+
+    const turnTpsVals = recentTurns.map((t) => t.tps);
+    const peakTurnTps = turnTpsVals.length ? Math.max(...turnTpsVals) : null;
+    const minTurnTps = turnTpsVals.length ? Math.min(...turnTpsVals) : null;
+    const latestTurnTps = turnTpsVals.length ? turnTpsVals[turnTpsVals.length - 1] : null;
+    const spanStartTs = recentTurns.length ? recentTurns[0].startTs : null;
+    const spanEndTs = recentTurns.length ? recentTurns[recentTurns.length - 1].endTs : null;
+
     const recentSteps = filteredSteps
       .filter((st) => st.tps !== null)
       .slice(-24)
       .map((st) => ({
         ts: st.ts,
+        startTs: st.stepStartTs || st.ts,
         model: st.model,
         tps: st.tps,
         ttftMs: st.ttftMs,
+        decodeMs: st.decodeMs,
+        billedInput: st.billedInput,
         outputTokens: st.output,
         totalTokens: st.total,
+        estCostCny: Math.round((st.estCostCny || 0) * 100) / 100,
+        isFallbackPrice: Boolean(st.isFallbackPrice),
       }));
 
     // 4. Tool breakdown
@@ -802,6 +975,11 @@ export class SessionAnalyticsService {
         maxDailyTps,
         minDailyTps,
         latestDailyTps,
+        peakTurnTps,
+        minTurnTps,
+        latestTurnTps,
+        spanStartTs,
+        spanEndTs,
         avgTtftMs: totalTtftSteps > 0 ? Math.round(totalTtftMs / totalTtftSteps) : null,
         totalTokens,
         billedInput: totalBilledInput,
@@ -820,6 +998,7 @@ export class SessionAnalyticsService {
       modelsBreakdown,
       calendarDays,
       dailySeries,
+      recentTurns,
       recentSteps,
       toolBreakdown,
       updatedAt: now,

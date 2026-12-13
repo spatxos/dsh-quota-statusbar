@@ -43,6 +43,7 @@ const AGENT_WRITABLE_SETTINGS_KEYS = new Set([
   'quotaDisplayMode',
   'speedDisplayMode',
   'statusbarEnabled',
+  'turnRateLineEnabled',
   'replaceNativeStats',
   'hideExternalStatsConfig',
   'dockItems',
@@ -154,9 +155,10 @@ function formatSnapshotText(res) {
   const snap = res?.snapshot;
   if (!snap) return 'No quota snapshot available.';
   const lines = [];
+  const tierTag = snap.plan?.tierLabel ? ` [${snap.plan.tierLabel}]` : '';
   const planHead = snap.plan?.productName
-    ? `${snap.plan.productName}${snap.plan.version ? ` · ${snap.plan.version}` : ''}${snap.plan.validEnd ? ` · valid until ${snap.plan.validEnd}` : ''}`
-    : snap.adapterName;
+    ? `${snap.plan.productName}${tierTag}${snap.plan.version ? ` · ${snap.plan.version}` : ''}${snap.plan.validEnd ? ` · valid until ${snap.plan.validEnd}` : ''}`
+    : `${snap.adapterName}${tierTag}`;
   lines.push(`[${snap.adapterId}] ${planHead} (${snap.status})`);
   if (snap.activeModel || snap.activeProvider) {
     lines.push(`Active model: ${snap.activeModel || '—'} (provider: ${snap.activeProvider || '—'})`);
@@ -171,6 +173,12 @@ function formatSnapshotText(res) {
       ? ` (${snap.balance.parts.map((p) => `${p.label} ${p.amount}`).join(', ')})`
       : '';
     lines.push(`- Balance: ${snap.balance.amount} ${snap.balance.currency}${parts}`);
+  }
+  if (snap.resetCards) {
+    const rc = snap.resetCards;
+    const expStr = rc.nextExpireAt ? ` · earliest expiry ${formatNeutralTimestamp(rc.nextExpireAt)}` : '';
+    const recentExp = rc.available === 0 && rc.recentExpiredCount > 0 ? ` (${rc.recentExpiredCount} expired in last 7d)` : '';
+    lines.push(`- Reset cards: ${rc.available} available (5h=${rc.fiveHourAvailable}, weekly=${rc.weeklyAvailable})${expStr}${recentExp}`);
   }
   if (snap.telemetry) {
     const t = snap.telemetry;

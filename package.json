@@ -1,6 +1,6 @@
 {
   "name": "dsh-quota-statusbar",
-  "version": "0.5.2",
+  "version": "0.6.2",
   "description": "Comprehensive quota, remaining allowance, and interactive status bar for DeepSeek Harness — inspired by dsh-statusbar-config and zcode-token-usage-statusbar. Live ZCode/BigModel & DeepSeek quota, all 42 DSH third-party providers, all 4 custom API protocols, NewAPI/Sub2API/CPA relays, and clickable Speed/Token/Tool dashboards.",
   "type": "module",
   "icon": "icon.svg",
@@ -20,14 +20,14 @@
     "locale/*.json",
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
-    "docs/preview.svg",
+    "docs/preview.png",
     "icon.svg",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check client.js && node --check src/host/settings.js && node --check src/host/analytics.js && node --check src/host/zcode-decrypt.js && node --check src/host/adapters/types.js && node --check src/host/adapters/zcode-bigmodel.js && node --check src/host/adapters/builtin-providers.js && node --check src/host/adapters/custom-http.js && node --check src/host/adapters/dsh-dynamic.js && node --check src/host/adapters/registry.js",
-    "test": "node --test tests/quota-statusbar.test.mjs",
+    "check": "node --check index.js && node --check client.js && node --check src/host/settings.js && node --check src/host/pricing.js && node --check src/host/analytics.js && node --check src/host/zcode-decrypt.js && node --check src/host/adapters/types.js && node --check src/host/adapters/zcode-bigmodel.js && node --check src/host/adapters/builtin-providers.js && node --check src/host/adapters/custom-http.js && node --check src/host/adapters/dsh-dynamic.js && node --check src/host/adapters/registry.js",
+    "test": "node --test tests/quota-statusbar.test.mjs tests/adapters-matrix.test.mjs",
     "prepack": "npm run check && npm test"
   },
   "dsh": {
