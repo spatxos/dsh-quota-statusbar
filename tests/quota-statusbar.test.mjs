@@ -822,6 +822,8 @@ test('Host apply() enforces credential allowlist, lossless JSON tool output, and
   try {
     let registeredRoute = null;
     let registeredTool = null;
+    let connectionService; // what `ctx.get('connection')` returns inside the web route context
+    let admitCalls = 0;
     const credStore = new Map();
 
     const mockCtx = {
@@ -847,6 +849,7 @@ test('Host apply() enforces credential allowlist, lossless JSON tool output, and
           cb({
             effect: (fn) => fn(),
             webServer: { register(route) { registeredRoute = route; return () => {}; } },
+            get: (name) => (name === 'connection' ? connectionService : undefined),
           });
         }
         if (deps.includes('tools')) {
@@ -861,6 +864,51 @@ test('Host apply() enforces credential allowlist, lossless JSON tool output, and
     applyHost(mockCtx, {});
     assert.ok(registeredRoute);
     assert.ok(registeredTool);
+
+    // Host admission: the route opts into the host's authentication explicitly …
+    assert.equal(registeredRoute.auth, 'required');
+
+    const peerOf = (admission) => ({ admit: () => { admitCalls += 1; if (admission instanceof Error) throw admission; return admission; } });
+    const admittedPeer = { id: 'peer-admitted', principal: { kind: 'owner' }, ctx: null, signal: undefined, interactions: 'answer' };
+    const settingsReq = (headers = {}) => ({ method: 'GET', url: '/quota-statusbar/api/settings', headers: { host: '127.0.0.1:62040', ...headers }, on() {} });
+    const sink = () => {
+      const rec = { code: 0, body: '', headers: null };
+      return { rec, res: { writeHead(code, heads) { rec.code = code; rec.headers = heads; }, end(body) { rec.body = String(body || ''); } } };
+    };
+
+    // … so a request that arrives with the Peer the host admitted is served without asking the host again
+    let s = sink();
+    await registeredRoute.handler(settingsReq(), s.res, admittedPeer);
+    assert.equal(s.rec.code, 200);
+    assert.equal(admitCalls, 0, 'an already admitted request is not admitted twice');
+
+    // Without a Peer the handler delegates admission to `connection.admit` and follows its verdict
+    connectionService = peerOf({ peer: admittedPeer });
+    s = sink();
+    await registeredRoute.handler(settingsReq(), s.res);
+    assert.equal(s.rec.code, 200);
+    assert.equal(admitCalls, 1);
+
+    for (const rejection of [401, 403, 503]) {
+      connectionService = peerOf({ rejection });
+      s = sink();
+      await registeredRoute.handler(settingsReq(), s.res);
+      assert.equal(s.rec.code, rejection, `a host rejection of ${rejection} is answered as-is`);
+      assert.equal(JSON.parse(s.rec.body).ok, false);
+      assert.match(String(s.rec.headers['cache-control']), /no-store/);
+    }
+
+    // A failing admission service and a missing one both fail closed
+    connectionService = peerOf(new Error('verifier crashed'));
+    s = sink();
+    await registeredRoute.handler(settingsReq(), s.res);
+    assert.equal(s.rec.code, 403);
+    connectionService = undefined;
+    s = sink();
+    await registeredRoute.handler(settingsReq(), s.res);
+    assert.equal(s.rec.code, 401, 'no admission service means nothing can vouch for the request');
+    assert.match(JSON.parse(s.rec.body).error, /unauthorized/);
+    connectionService = peerOf({ peer: admittedPeer });
 
     // Tool output must be lossless JSON (no undefined values!)
     const adaptersRes = await registeredTool.execute({ action: 'list_adapters' }, {});
@@ -889,6 +937,7 @@ test('Host apply() enforces credential allowlist, lossless JSON tool output, and
     await registeredRoute.handler(
       { method: 'GET', url: '/quota-statusbar/api/settings', headers: { host: '127.0.0.1:62040', origin: 'http://127.0.0.1:9999' }, on() {} },
       { writeHead(code) { statusCode = code; }, end() {} },
+      admittedPeer,
     );
     assert.equal(statusCode, 403);
 
@@ -897,6 +946,7 @@ test('Host apply() enforces credential allowlist, lossless JSON tool output, and
     await registeredRoute.handler(
       { method: 'POST', url: '/quota-statusbar/api/settings', headers: { 'sec-fetch-site': 'cross-site', 'content-type': 'application/json' }, on() {} },
       { writeHead(code) { statusCode = code; }, end() {} },
+      admittedPeer,
     );
     assert.equal(statusCode, 403);
 
@@ -905,6 +955,7 @@ test('Host apply() enforces credential allowlist, lossless JSON tool output, and
     await registeredRoute.handler(
       { method: 'POST', url: '/quota-statusbar/api/settings', headers: { 'content-type': 'text/plain' }, on() {} },
       { writeHead(code) { statusCode = code; }, end() {} },
+      admittedPeer,
     );
     assert.equal(statusCode, 415);
 

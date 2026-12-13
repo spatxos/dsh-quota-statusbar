@@ -170,7 +170,8 @@ test('Live speed endpoint: JSON snapshot, streamed pushes while generating, and 
         end(chunk) { if (chunk) body += chunk; },
         once() {},
       };
-      route.handler(req, res).then(() => resolve({ code, body, headers: res.headers })).catch(reject);
+      // The host admits `auth: 'required'` routes and passes the admitted Peer as the third argument
+      route.handler(req, res, { admitted: true }).then(() => resolve({ code, body, headers: res.headers })).catch(reject);
     });
 
     // Plain JSON: idle session
@@ -204,7 +205,7 @@ test('Live speed endpoint: JSON snapshot, streamed pushes while generating, and 
       end() { throw new Error('an SSE response must stay open'); },
       once(ev, fn) { if (ev === 'close') closers.push(fn); },
     };
-    await route.handler(req, sse);
+    await route.handler(req, sse, { admitted: true });
     assert.equal(writeHeadArgs.code, 200);
     assert.match(writeHeadArgs.h['content-type'], /text\/event-stream/);
     assert.equal(writeHeadArgs.h['x-accel-buffering'], 'no');

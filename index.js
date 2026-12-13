@@ -153,6 +153,39 @@ function formatNeutralTimestamp(ms) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+/**
+ * Delegate request admission to the DSH host.
+ *
+ * Every route of this plugin declares `auth: 'required'`, so DSH authenticates the request before
+ * calling the handler and passes the admitted Peer as the handler's third argument. When a request
+ * reaches the handler without that Peer, it is admitted here explicitly through
+ * `connection.admit(request)`, which applies the Host/Origin checks and the registered credential
+ * verifiers and answers with either the Peer or a rejection status.
+ *
+ * @returns 0 when the host admitted the request, otherwise the HTTP status to answer with.
+ */
+function admitByHost(ctx, req) {
+  let connection;
+  try {
+    connection = typeof ctx?.get === 'function' ? ctx.get('connection') : undefined;
+  } catch {
+    connection = undefined;
+  }
+  // No admission service means nothing can vouch for the request: fail closed.
+  if (!connection || typeof connection.admit !== 'function') return 401;
+  try {
+    const admission = connection.admit({
+      headers: req.headers,
+      method: req.method,
+      url: req.url,
+      socket: req.socket,
+    });
+    return admission && admission.rejection ? admission.rejection : 0;
+  } catch {
+    return 403;
+  }
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -665,13 +698,23 @@ export function apply(ctx, config = {}) {
     logger?.debug?.('dsh-quota-statusbar: optional service provide skipped: %s', err?.message || err);
   }
 
-  // Register HTTP routes on DSH webServer (accessible via same-origin fetch in Desktop & Web)
+  // Register HTTP routes on the DSH webServer. Each route declares `auth: 'required'`, so the host
+  // authenticates a request before the handler runs and passes the admitted Peer; a request that
+  // arrives without one is admitted explicitly by the host or refused (see admitByHost).
   ctx.inject(['webServer'], (webCtx) => {
     webCtx.effect(() => webCtx.webServer.register({
       kind: 'prefix',
       path: API_PREFIX,
-      async handler(req, res) {
+      auth: 'required',
+      async handler(req, res, peer) {
         try {
+          if (!peer) {
+            const rejection = admitByHost(webCtx, req);
+            if (rejection) {
+              sendJson(res, rejection, { ok: false, error: 'unauthorized', statusMessage: 'DSH did not admit this request' });
+              return;
+            }
+          }
           const parsed = new URL(req.url || '/', 'http://127.0.0.1');
           const subPath = parsed.pathname.startsWith(API_PREFIX)
             ? parsed.pathname.slice(API_PREFIX.length) || '/'

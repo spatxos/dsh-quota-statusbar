@@ -41,6 +41,11 @@ A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected m
 **写入哪些文件**
 - 只写插件自己的数据目录 `$DSH_HOME/storages/dsh-quota-statusbar/`：`settings.json`（不含任何密钥）与报错时生成的 `issue-reports/*.md`（自动脱敏）。不会修改任何 CLI 的登录文件，也不会写回系统钥匙串。
 
+**接口访问控制**
+- 插件在 DSH 自带的 Web 服务上注册 `/quota-statusbar/api/*` 路由，供插件自己的界面同源调用。每条路由都显式声明 `auth: 'required'`：请求先由 DSH 宿主认证，处理器收到的是宿主准入的 Peer。
+- 若有请求未经宿主准入就到达处理器，处理器会显式调用 `connection.admit` 交给宿主判定并按其拒绝码回绝；找不到准入服务时直接拒绝（默认不放行）。
+- 在此之上还保留插件自己的同源校验：拒绝跨站 `Sec-Fetch-Site`、非允许来源的 `Origin`，以及非 JSON 的写请求。
+
 **连接哪些外部服务**
 - 各供应商的官方额度 / 余额接口（只携带你自己的 Key）；配置了代理或自定义 HTTP 适配器时，还会连接你填写的地址。
 - Antigravity 的访问令牌过期时会调用 `oauth2.googleapis.com` 刷新，新令牌只保存在内存里。适配器内置了 Antigravity 安装包自带的 Google OAuth「安装型应用」客户端 ID 与客户端密钥：它们是公开常量（随每一份 Antigravity 安装分发，Google 的安装型应用密钥按设计不作为保密信息），不是本插件或任何用户的私密凭据，只用于在本机刷新你自己的登录令牌；Oh My Pi 适配器会在本机执行官方命令 `omp usage --json`（不接受自定义可执行文件路径）。
@@ -82,7 +87,7 @@ A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected m
 4. **统一 Agent 工具 `quota_statusbar`**
    - 与 UI 共享同一套 Host 服务逻辑，支持查询/刷新额度、列出/重载适配器、读写非敏感配置，以及列出/读取报错时生成的诊断日志（`list_issue_reports` / `read_issue_report`）。
 
-> **DSH 版本兼容性**：已在 `0.2.2-rc.5` 上实机验证；并对照 `0.3.0-rc.1` 自带的官方升级指南与源码逐项核对了插件用到的宿主服务、事件、插槽与模块加载器（均未变化），清单声明 `engines.dsh: ">=0.2.0-0"` 可接受 `0.3.0-rc.1`；实时速度依赖的 `agent/assistant-stream` 事件与会话投影注册表在新版中同样存在。尚未在 `0.3.0-rc.1` 上实际运行。
+> **DSH 版本兼容性**：要求 DSH `>=0.2.2-rc.2`——从这个版本起，WebServer 路由支持宿主认证（`auth`），也是上述访问控制生效的前提；`0.2.2-rc.5` 与 `0.3.0-rc.1` 均满足。`0.2.2-rc.5` 上实测过 `0.8.0`；`0.3.0-rc.1` 上实测过加载、宿主认证和实时速度。更旧的 DSH 会以版本不兼容为由拒绝加载本插件，请继续使用 `0.8.0`。
 
 ## 各厂家能力矩阵
 
