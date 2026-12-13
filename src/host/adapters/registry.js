@@ -25,11 +25,34 @@ import {
   isCustomRelayProfile,
   officialAdapterIdForHost,
 } from './dsh-dynamic.js';
-import { buildStatusSnapshot, matchAnyPattern } from './types.js';
+import { ISSUE_REPORT_STATUSES } from '../issue-report.js';
+import {
+  buildStatusSnapshot,
+  createTraceScope,
+  makeProxyAwareFetch,
+  matchAnyPattern,
+  parseProxyBypass,
+  quotaTraceStorage,
+  registerTraceSecret,
+} from './types.js';
 import { resolveDropinAdaptersDir } from '../settings.js';
 
 export const HOVER_THROTTLE_MS = 60_000;
 const ERROR_BACKOFF_MS = [30_000, 120_000, 300_000];
+
+/**
+ * Adapters whose quota is shared by model groups may reorder their windows for
+ * the selected model. Pure, and applied to cached and fresh snapshots alike.
+ */
+function presentSnapshot(snapshot, adapter, modelId) {
+  if (!snapshot || typeof adapter.orderWindows !== "function" || !Array.isArray(snapshot.windows) || snapshot.windows.length < 2) return snapshot;
+  try {
+    const ordered = adapter.orderWindows(snapshot.windows, modelId);
+    return Array.isArray(ordered) ? { ...snapshot, windows: ordered } : snapshot;
+  } catch {
+    return snapshot;
+  }
+}
 
 export class QuotaRegistryService {
   constructor({
@@ -44,6 +67,7 @@ export class QuotaRegistryService {
     getDefaultModel,
     listLlmProviders,
     dropinDir,
+    issueReporter,
     fetchImpl = globalThis.fetch,
     env = process.env,
     now = () => Date.now(),
@@ -60,6 +84,7 @@ export class QuotaRegistryService {
     this.getDefaultModel = getDefaultModel;
     this.listLlmProviders = listLlmProviders;
     this.dropinDir = dropinDir || resolveDropinAdaptersDir(env);
+    this.issueReporter = issueReporter || null;
     this.fetchImpl = fetchImpl;
     this.env = env;
     this.now = now;
@@ -78,14 +103,23 @@ export class QuotaRegistryService {
 
   /** Build the runtime context passed to adapter resolveSource / fetch methods. */
   makeRuntime() {
+    const settings = this.settingsStore.get();
+    const proxyUrl = settings.proxyUrl
+      || this.env?.HTTPS_PROXY
+      || this.env?.https_proxy
+      || this.env?.HTTP_PROXY
+      || this.env?.http_proxy
+      || '';
+    // Standard NO_PROXY entries are honoured on top of the user's bypass list.
+    const proxyBypass = parseProxyBypass([settings.proxyBypass, this.env?.NO_PROXY, this.env?.no_proxy]);
     return {
-      settings: this.settingsStore.get(),
+      settings,
       zcodeReader: this.zcodeReader,
       resolveCredential: this.resolveCredential,
       getDeepSeekAccountBalance: this.getDeepSeekAccountBalance,
       getDshProviderProfile: this.getDshProviderProfile,
       getProviderTelemetry: this.getProviderTelemetry,
-      fetchImpl: this.fetchImpl,
+      fetchImpl: makeProxyAwareFetch(this.fetchImpl, proxyUrl, proxyBypass),
       env: this.env,
       now: this.now,
     };
@@ -414,18 +448,19 @@ export class QuotaRegistryService {
     const canonicalProv = canonicalDshProviderId(effProvider).toLowerCase();
     // CPA & DSH custom relays can route multiple upstream model families behind one providerId;
     // include the model hint in cacheKey so switching models never serves another upstream's cached quota.
-    const modelScoped = adapter.protocol === 'cpa' || adapter.isDshDynamic;
+    const modelScoped = adapter.protocol === 'cpa' || adapter.isDshDynamic || adapter.modelScoped === true;
     const cacheKey = modelScoped && effModel
       ? `${adapter.id}::${canonicalProv}::${effModel.toLowerCase()}`
       : `${adapter.id}::${canonicalProv}`;
     const entry = this.cache.get(cacheKey);
     const isManual = reason === 'manual';
     const isHover = reason === 'hover';
+    const present = (snap) => presentSnapshot(snap, adapter, effModel);
 
     // Serve fresh cache on normal poll
     if (!isManual && !isHover && entry && now < entry.expiresAt) {
       return {
-        snapshot: { ...entry.snapshot, activeProvider: effProvider, activeModel: effModel, cached: true },
+        snapshot: { ...present(entry.snapshot), activeProvider: effProvider, activeModel: effModel, cached: true },
         matchedAdapterId: adapter.id,
         matchReason: routed.matchReason,
         resolvedModel: { provider: effProvider, model: effModel },
@@ -440,7 +475,7 @@ export class QuotaRegistryService {
         && (now - entry.fetchedAt >= HOVER_THROTTLE_MS);
       if (!hoverGapOk) {
         return {
-          snapshot: { ...entry.snapshot, activeProvider: effProvider, activeModel: effModel, cached: true },
+          snapshot: { ...present(entry.snapshot), activeProvider: effProvider, activeModel: effModel, cached: true },
           matchedAdapterId: adapter.id,
           matchReason: routed.matchReason,
           resolvedModel: { provider: effProvider, model: effModel },
@@ -453,7 +488,7 @@ export class QuotaRegistryService {
     if (this.inflight.has(cacheKey)) {
       const snap = await this.inflight.get(cacheKey);
       return {
-        snapshot: { ...snap, activeProvider: effProvider, activeModel: effModel },
+        snapshot: { ...present(snap), activeProvider: effProvider, activeModel: effModel },
         matchedAdapterId: adapter.id,
         matchReason: routed.matchReason,
         resolvedModel: { provider: effProvider, model: effModel },
@@ -474,7 +509,7 @@ export class QuotaRegistryService {
     try {
       const snap = await task;
       return {
-        snapshot: { ...snap, activeProvider: effProvider, activeModel: effModel },
+        snapshot: { ...present(snap), activeProvider: effProvider, activeModel: effModel },
         matchedAdapterId: adapter.id,
         matchReason: routed.matchReason,
         resolvedModel: { provider: effProvider, model: effModel },
@@ -492,14 +527,18 @@ export class QuotaRegistryService {
     const now = this.now();
     const ttlMs = (runtime.settings.refreshIntervalSec || 300) * 1000;
     const prev = this.cache.get(cacheKey);
+    // Diagnostic scope for this single fetch; only read if the fetch fails.
+    const trace = createTraceScope();
+    const reason = force ? 'manual' : (isHover ? 'hover' : 'poll');
 
     let source = null;
     try {
-      source = await adapter.resolveSource(runtime, { matchCtx, force });
+      source = await quotaTraceStorage.run(trace, () => adapter.resolveSource(runtime, { matchCtx, force }));
     } catch (err) {
       source = null;
       this.logger?.warn?.('dsh-quota-statusbar: resolveSource failed for %s: %s', adapter.id, err?.message || err);
     }
+    if (source && typeof source.token === 'string') registerTraceSecret(source.token);
 
     if (!source) {
       const refText = adapter.credentialRef ? `（凭据名 ${adapter.credentialRef}）` : '';
@@ -529,7 +568,9 @@ export class QuotaRegistryService {
     }
 
     try {
-      const snap = await adapter.fetch(runtime, source, { signal, matchCtx });
+      const snap = await quotaTraceStorage.run(trace, () => adapter.fetch(runtime, source, { signal, matchCtx }));
+      // Adapters may return an error snapshot instead of throwing.
+      this.attachIssueReport(snap, { adapter, matchCtx, source, trace, reason, settings: runtime.settings });
       const fetchedAt = snap.fetchedAt || now;
       this.cache.set(cacheKey, {
         snapshot: snap,
@@ -581,6 +622,11 @@ export class QuotaRegistryService {
             fetchedAt: now,
           });
 
+      // A stale-but-OK snapshot (transient network blip on top of a good reading) is not an error to report.
+      if (snap && ISSUE_REPORT_STATUSES.has(snap.status)) {
+        this.attachIssueReport(snap, { adapter, matchCtx, source, trace, reason, settings: runtime.settings, err });
+      }
+
       this.cache.set(cacheKey, {
         snapshot: snap,
         fetchedAt: prevOk ? prev.fetchedAt : now,
@@ -590,6 +636,41 @@ export class QuotaRegistryService {
         fingerprint: source.fingerprint || '',
       });
       return snap;
+    }
+  }
+
+  /**
+   * When a quota fetch fails, write a redacted, copy-paste-ready issue report and
+   * tag the error snapshot with its location. Never throws and never stores secrets.
+   */
+  attachIssueReport(snapshot, { adapter, matchCtx, source, trace, reason, settings, err }) {
+    try {
+      if (!this.issueReporter || !snapshot || !ISSUE_REPORT_STATUSES.has(snapshot.status)) return;
+      if (settings && settings.issueReportEnabled === false) return;
+      const report = this.issueReporter.record({
+        status: snapshot.status,
+        statusMessage: String(snapshot.statusMessage || err?.message || '').slice(0, 300),
+        adapter: {
+          id: adapter.id,
+          name: adapter.name,
+          kind: adapter.isDropin ? 'dropin' : (adapter.isDshDynamic ? 'dynamic' : (adapter.isCustom ? 'custom' : 'builtin')),
+          protocol: adapter.protocol || '',
+          dropinFile: adapter.dropinFile || '',
+        },
+        provider: matchCtx?.rawProviderId || matchCtx?.providerId || '',
+        model: matchCtx?.modelId || '',
+        credentialSource: source?.source || 'none',
+        reason,
+        error: err
+          ? { code: err?.quotaCode || '', message: String(err?.message || '').slice(0, 200), httpStatus: err?.httpStatus ?? null }
+          : null,
+        trace: trace?.entries || [],
+        secrets: trace?.secrets || [],
+        settings,
+      });
+      if (report && report.path) snapshot.issueReport = report;
+    } catch (error) {
+      this.logger?.warn?.('dsh-quota-statusbar: failed to write issue report: %s', error?.message || error);
     }
   }
 

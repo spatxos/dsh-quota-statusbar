@@ -10,6 +10,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_PROXY_BYPASS, parseProxyBypass } from './adapters/types.js';
 
 export const PLUGIN_ID = 'dsh-quota-statusbar';
 
@@ -52,6 +53,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   autoFollowModel: true,
   /** Optional adapter id when autoFollowModel is false (or pinned by user) */
   pinnedAdapterId: '',
+  /** Optional HTTP proxy URL for outbound quota requests (e.g. http://127.0.0.1:10808; empty = direct or HTTPS_PROXY env) */
+  proxyUrl: '',
+  /** Host suffixes that bypass `proxyUrl` (comma separated). Empty = send everything through the proxy. */
+  proxyBypass: DEFAULT_PROXY_BYPASS,
+  /** Write a redacted, copy-paste-ready issue report when a quota fetch fails. */
+  issueReportEnabled: true,
   /** Background cache TTL in seconds (60..3600) */
   refreshIntervalSec: 300,
   /** Optional: allow hovering the quota chip to trigger a throttled refresh (off by default to avoid hover flicker) */
@@ -255,6 +262,10 @@ export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
     tools: typeof rawDockItems.tools === 'boolean' ? rawDockItems.tools : Boolean(baseDockItems.tools),
   };
 
+  const rawProxy = typeof src.proxyUrl === 'string' ? src.proxyUrl.trim() : String(b.proxyUrl || '').trim();
+  const proxyUrl = rawProxy && isSafeHttpUrl(rawProxy) ? rawProxy.slice(0, 200) : '';
+  const proxyBypass = parseProxyBypass(src.proxyBypass ?? b.proxyBypass).join(',').slice(0, 600);
+
   return {
     enabled: typeof src.enabled === 'boolean' ? src.enabled : Boolean(b.enabled),
     chipPlacement: VALID_PLACEMENTS.has(src.chipPlacement) ? src.chipPlacement : b.chipPlacement,
@@ -268,6 +279,9 @@ export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
     template: typeof src.template === 'string' ? src.template.slice(0, 600) : String(b.template || ''),
     autoFollowModel: typeof src.autoFollowModel === 'boolean' ? src.autoFollowModel : Boolean(b.autoFollowModel),
     pinnedAdapterId: sanitizeString(src.pinnedAdapterId ?? b.pinnedAdapterId, '', 64).trim(),
+    proxyUrl,
+    proxyBypass,
+    issueReportEnabled: typeof src.issueReportEnabled === 'boolean' ? src.issueReportEnabled : Boolean(b.issueReportEnabled),
     refreshIntervalSec,
     hoverRefreshEnabled: typeof src.hoverRefreshEnabled === 'boolean' ? src.hoverRefreshEnabled : Boolean(b.hoverRefreshEnabled),
     zcodeCredentialsFallback: typeof src.zcodeCredentialsFallback === 'boolean' ? src.zcodeCredentialsFallback : Boolean(b.zcodeCredentialsFallback),
@@ -304,6 +318,11 @@ export class SettingsStore {
 
   get() {
     return this.current;
+  }
+
+  /** Directory holding this plugin's data files (settings.json lives here). */
+  get dataDir() {
+    return path.dirname(this.filePath);
   }
 
   subscribe(fn) {

@@ -31,6 +31,29 @@ import {
   sha16,
   toNumber,
 } from './types.js';
+import { antigravityAdapter } from './antigravity.js';
+import { ohMyPiAdapter, workbuddyAdapter } from './local-tools.js';
+
+/**
+ * Local DSH usage block shared by adapters that have no public quota API (API-key
+ * only plans) or that fall back to telemetry for a key without a subscription.
+ */
+async function localTelemetry(runtime, providerId, protocol = 'openai-completions', protocolLabel = 'OpenAI Chat Completions', baseHost = '') {
+  let tel = null;
+  try { tel = await runtime.getProviderTelemetry?.(providerId); } catch {}
+  return {
+    protocol,
+    protocolLabel,
+    baseHost,
+    todayTokens: tel?.todayTokens ?? 0,
+    todayRequests: tel?.todayRequests ?? 0,
+    totalTokens: tel?.totalTokens ?? 0,
+    totalRequests: tel?.totalRequests ?? 0,
+    avgTps: tel?.avgTps ?? null,
+    avgTtftMs: tel?.avgTtftMs ?? null,
+    cacheHitPercent: tel?.cacheHitPercent ?? null,
+  };
+}
 
 function readJsonSafe(filePath) {
   try {
@@ -402,6 +425,31 @@ function formatCodexTier(raw) {
   return { tier: k, tierLabel: CODEX_TIER_LABELS[k] || (k[0].toUpperCase() + k.slice(1)) };
 }
 
+/**
+ * Add per-credit status and expiry (read-only) from
+ * `GET /backend-api/wham/rate-limit-reset-credits` to the summary counts.
+ */
+export function enrichCodexResetCards(summary, detail, now = Date.now()) {
+  const list = (Array.isArray(detail?.credits) ? detail.credits : []).filter((c) => c && typeof c === 'object');
+  const expiryOf = (c) => (c.expires_at ? Date.parse(c.expires_at) : NaN);
+  const usable = list.filter((c) => c.status === 'available' && expiryOf(c) > now);
+  const weekAgo = now - 7 * 86_400_000;
+  const recentlyExpired = list.map(expiryOf).filter((ms) => Number.isFinite(ms) && ms <= now && ms >= weekAgo).sort((a, b) => b - a);
+  return {
+    ...summary,
+    nextExpireAt: usable.length ? Math.min(...usable.map(expiryOf)) : summary.nextExpireAt,
+    recentExpiredCount: recentlyExpired.length,
+    latestExpiredAt: recentlyExpired[0] ?? null,
+    cards: list.map((c) => ({
+      id: String(c.id || ''),
+      label: String(c.reset_type || ''),
+      resetsLeft: c.status === 'available' && expiryOf(c) > now ? 1 : 0,
+      expiresAt: Number.isFinite(expiryOf(c)) ? expiryOf(c) : null,
+      status: String(c.status || ''),
+    })),
+  };
+}
+
 export const codexAdapter = {
   id: 'codex',
   name: 'Codex (OpenAI)',
@@ -543,6 +591,35 @@ export const codexAdapter = {
       }
     }
 
+    // Optional native Codex reset credits (`rate_limit_reset_credits`)
+    let resetCards = null;
+    const rrc = body?.rate_limit_reset_credits;
+    if (rrc && typeof rrc === 'object') {
+      const avail = toNumber(rrc.applicable_available_count) ?? toNumber(rrc.available_count);
+      if (avail !== null && avail >= 0) {
+        resetCards = {
+          available: Math.round(avail),
+          fiveHourAvailable: Math.round(avail),
+          weeklyAvailable: 0,
+          nextExpireAt: null,
+          lastFiveHourReset: null,
+          lastWeeklyReset: null,
+          recentExpiredCount: 0,
+          latestExpiredAt: null,
+          cards: [],
+        };
+      }
+    }
+    // Best effort: per-credit status and expiry from the detail endpoint.
+    if (resetCards && resetCards.available > 0) {
+      try {
+        const detail = await fetchJson(`${source.baseUrl}/backend-api/wham/rate-limit-reset-credits`, { headers, signal, fetchImpl: runtime.fetchImpl });
+        resetCards = enrichCodexResetCards(resetCards, detail, now);
+      } catch (err) {
+        if (err?.quotaCode === 'caller_aborted' || signal?.aborted) throw err;
+      }
+    }
+
     if (windows.length === 0 && !balance) {
       throw quotaError('parse_error', 'Codex response contained no rate_limit windows');
     }
@@ -551,7 +628,9 @@ export const codexAdapter = {
     const validEnd = source.jwtClaims?.activeUntil || '';
     const windowSummaryZh = windows.length === 1 && windows[0].id === 'weekly'
       ? `${planName}（仅周窗口）`
-      : `${planName} 订阅额度池`;
+      : windows.length === 1 && windows[0].id === 'monthly'
+        ? `${planName}（月度窗口）`
+        : `${planName} 订阅额度池`;
 
     return buildStatusSnapshot(this, {
       status: 'ok',
@@ -560,10 +639,11 @@ export const codexAdapter = {
       plan: { productName: planName, tier, tierLabel, version: '', level: tier, validEnd, renewAt: '' },
       windows,
       balance,
+      resetCards,
       coverage: windowSummaryZh,
       coverageEn: `${planName} subscription pool`,
-      note: '数据来自 Codex OAuth 账号订阅额度池（窗口按账号等级自动识别）。单击胶囊立即刷新。',
-      noteEn: 'Codex OAuth subscription pool (windows adapt automatically to Plus/Pro/Team tier). Click chip to refresh.',
+      note: '数据来自 Codex OAuth 账号订阅额度池（窗口与重置卡按账号等级自动识别）。单击胶囊立即刷新。',
+      noteEn: 'Codex OAuth subscription pool (windows & reset credits adapt to Free/Plus/Pro/Team tier). Click chip to refresh.',
       fetchedAt: now,
     });
   },
@@ -574,15 +654,63 @@ export const codexAdapter = {
  * ========================================================================== */
 function parseClaudeTier(oauthObj) {
   const sub = String(oauthObj?.subscriptionType || oauthObj?.subscription_type || '').trim().toLowerCase();
+  // rateLimitTier is authoritative: subscriptionType is known to report "pro" on Max plans.
   const rateTier = String(oauthObj?.rateLimitTier || oauthObj?.rate_limit_tier || '').trim().toLowerCase();
   if (rateTier.includes('20x')) return { tier: 'max_20x', tierLabel: 'Max 20x', productName: 'Claude Max 20x' };
   if (rateTier.includes('5x')) return { tier: 'max_5x', tierLabel: 'Max 5x', productName: 'Claude Max 5x' };
   if (sub === 'max' || rateTier.includes('max')) return { tier: 'max', tierLabel: 'Max', productName: 'Claude Max' };
+  if (rateTier.includes('claude_ai') || sub === 'free') return { tier: 'free', tierLabel: 'Free', productName: 'Claude Free' };
   if (sub === 'pro' || rateTier.includes('pro')) return { tier: 'pro', tierLabel: 'Pro', productName: 'Claude Pro' };
-  if (sub === 'team') return { tier: 'team', tierLabel: 'Team', productName: 'Claude Team' };
-  if (sub === 'enterprise') return { tier: 'enterprise', tierLabel: 'Enterprise', productName: 'Claude Enterprise' };
-  if (sub === 'free') return { tier: 'free', tierLabel: 'Free', productName: 'Claude Free' };
+  if (sub === 'team' || rateTier.includes('team')) return { tier: 'team', tierLabel: 'Team', productName: 'Claude Team' };
+  if (sub === 'enterprise' || rateTier.includes('enterprise')) return { tier: 'enterprise', tierLabel: 'Enterprise', productName: 'Claude Enterprise' };
   return { tier: sub || '', tierLabel: sub ? sub[0].toUpperCase() + sub.slice(1) : '', productName: 'Claude Pro / Max' };
+}
+
+/**
+ * "Limit resets" granted to some paid plans (Settings → Usage → Reset for free).
+ * Read-only: an unredeemed grant counts when it is unpaused, has resets left and
+ * is inside its validity window. The recurring weekly 5-hour session reset
+ * (`juniper_tide`) is reported alongside as one renewable reset.
+ */
+export function parseClaudeResetCards(usage, juniper, now = Date.now()) {
+  const grants = Array.isArray(usage?.cedar_ember?.grants) ? usage.cedar_ember.grants : [];
+  const active = grants.filter((g) => g && typeof g === 'object' && g.paused !== true
+    && (toNumber(g.resets_left) ?? 0) >= 1
+    && (!g.starts_at || Date.parse(g.starts_at) <= now)
+    && (!g.ends_at || Date.parse(g.ends_at) > now));
+  const clears = (g, window) => Array.isArray(g.clears) && g.clears.includes(window);
+  const sum = (list) => list.reduce((total, g) => total + (toNumber(g.resets_left) ?? 0), 0);
+  const weeklySession = juniper?.juniper_tide && typeof juniper.juniper_tide === 'object' && juniper.juniper_tide.available === true;
+  if (active.length === 0 && !weeklySession) return null;
+  const expiries = active.map((g) => (g.ends_at ? Date.parse(g.ends_at) : NaN)).filter(Number.isFinite);
+  const fiveHour = active.filter((g) => clears(g, 'five_hour'));
+  const weekly = active.filter((g) => clears(g, 'seven_day'));
+  return {
+    available: sum(active) + (weeklySession ? 1 : 0),
+    fiveHourAvailable: sum(fiveHour) + (weeklySession ? 1 : 0),
+    weeklyAvailable: sum(weekly),
+    nextExpireAt: expiries.length ? Math.min(...expiries) : null,
+    lastFiveHourReset: null,
+    lastWeeklyReset: null,
+    recentExpiredCount: 0,
+    latestExpiredAt: null,
+    cards: [
+      ...active.map((g) => ({
+        id: String(g.id || ''),
+        label: Array.isArray(g.clears) ? g.clears.join('+') : '',
+        resetsLeft: toNumber(g.resets_left) ?? 0,
+        expiresAt: g.ends_at ? Date.parse(g.ends_at) : null,
+      })),
+      ...(weeklySession ? [{
+        id: 'juniper_tide',
+        label: 'weekly_session_reset',
+        resetsLeft: 1,
+        expiresAt: juniper.juniper_tide.next_available_at ? Date.parse(juniper.juniper_tide.next_available_at) : null,
+        recurring: true,
+        resetsPerWeek: toNumber(juniper.juniper_tide.resets_per_week) ?? 1,
+      }] : []),
+    ],
+  };
 }
 
 export const claudeAdapter = {
@@ -685,20 +813,44 @@ export const claudeAdapter = {
         fetchedAt: now,
       });
     }
-    const body = await fetchJson(`${source.baseUrl}/api/oauth/usage`, {
-      headers: {
-        authorization: `Bearer ${source.token}`,
-        'anthropic-beta': 'oauth-2025-04-20',
-      },
-      signal,
-      fetchImpl: runtime.fetchImpl,
-    });
+    // `cedar_ember=1` makes the same response carry the account's limit-reset grants.
+    const oauthHeaders = {
+      authorization: `Bearer ${source.token}`,
+      'anthropic-beta': 'oauth-2025-04-20',
+      accept: 'application/json',
+      // Reset grants are only evaluated for the Claude Code user agent.
+      'user-agent': 'claude-cli/2.1.327 (external, cli)',
+    };
+    let body;
+    try {
+      body = await fetchJson(`${source.baseUrl}/api/oauth/usage?cedar_ember=1`, {
+        headers: oauthHeaders,
+        signal,
+        fetchImpl: runtime.fetchImpl,
+      });
+    } catch (err) {
+      // Credentials copied from Claude Code expire on Claude Code's own schedule.
+      if (err?.quotaCode === 'auth_failed' && String(source.source).startsWith('claude-cli')) {
+        throw quotaError('auth_failed', 'Claude Code 本地登录令牌已过期，请运行一次 claude 让它刷新登录后重试');
+      }
+      throw err;
+    }
+    // Recurring weekly 5-hour session reset (optional, best effort).
+    let juniper = null;
+    try {
+      juniper = await fetchJson(`${source.baseUrl}/api/oauth/usage?at_wall=1&skip_spend=1`, {
+        headers: oauthHeaders, signal, fetchImpl: runtime.fetchImpl,
+      });
+    } catch (err) {
+      if (err?.quotaCode === 'caller_aborted' || signal?.aborted) throw err;
+    }
     const windows = [];
     for (const [field, id, shortLabel, shortLabelEn, label, labelEn] of [
       ['five_hour', 'fiveHour', '5时', '5h', '5小时窗口', '5-hour window'],
       ['seven_day', 'weekly', '7天', '7d', '本周窗口', '7-day window'],
       ['seven_day_sonnet', 'weeklySonnet', 'Sonnet', 'Sonnet', '本周 Sonnet 窗口', '7d Sonnet window'],
       ['seven_day_opus', 'weeklyOpus', 'Opus', 'Opus', '本周 Opus 窗口', '7d Opus window'],
+      ['seven_day_oauth_apps', 'weeklyOauthApps', 'OAuth应用', 'OAuth', '本周 OAuth 应用窗口', '7d OAuth apps window'],
     ]) {
       const w = body?.[field];
       if (!w || typeof w !== 'object') continue;
@@ -742,6 +894,7 @@ export const claudeAdapter = {
       plan: { productName: ti.productName, tier: ti.tier, tierLabel: ti.tierLabel, version: '', level: ti.tier, validEnd: '', renewAt: '' },
       windows,
       balance,
+      resetCards: parseClaudeResetCards(body, juniper, now),
       coverage: `${ti.productName} 订阅池全部模型`,
       coverageEn: `All models in ${ti.productName}`,
       note: '额度池为账号级共享。单击胶囊立即刷新。',
@@ -752,20 +905,318 @@ export const claudeAdapter = {
 };
 
 /* ============================================================================
- * 4. MiniMax Coding / Token Plan
+ * 4. MiniMax M Plan (Token Plan / Coding Plan) + optional pay-as-you-go balance
+ *
+ * Error-code semantics follow the official table
+ * (platform.minimax.cn | platform.minimax.io → /docs/api-reference/errorcode):
+ *   1004 / 2049 → invalid API key
+ *   2057 / 2062 → not an M Plan subscriber; on the usage endpoint 2062 answers
+ *                 "no active token plan subscription" for a VALID pay-as-you-go key
+ *   2061 / 2068 → current plan does not support the model
+ * The pay-as-you-go wallet is only readable through the Admin API with a
+ * separate Admin Key (GET /v1/admin/balance).
  * ========================================================================== */
+const MINIMAX_AUTH_CODES = new Set([1004, 2049]);
+const MINIMAX_NO_PLAN_CODES = new Set([2057, 2062]);
+const MINIMAX_PLAN_PATHS = Object.freeze([
+  '/v1/api/openplatform/coding_plan/remains',
+  '/v1/token_plan/remains',
+]);
+/** Fixed official hosts per site — never derived from untrusted input. */
+const MINIMAX_SITES = Object.freeze({
+  cn: Object.freeze({
+    apiOrigin: 'https://api.minimaxi.com',
+    altOrigins: Object.freeze(['https://www.minimaxi.com']),
+    adminOrigin: 'https://api.minimax.cn',
+    adminRefs: Object.freeze(['MINIMAX_ADMIN_API_KEY']),
+    hostLabel: 'api.minimaxi.com',
+    telemetryProvider: 'minimax-cn',
+  }),
+  global: Object.freeze({
+    apiOrigin: 'https://api.minimax.io',
+    altOrigins: Object.freeze(['https://www.minimax.io']),
+    adminOrigin: 'https://api.minimax.io',
+    adminRefs: Object.freeze(['MINIMAX_IO_ADMIN_API_KEY', 'MINIMAX_ADMIN_API_KEY']),
+    hostLabel: 'api.minimax.io',
+    telemetryProvider: 'minimax',
+  }),
+});
+const MINIMAX_INTERVAL_PREFIXES = Object.freeze(['current_interval_', 'interval_', '']);
+const MINIMAX_WEEKLY_PREFIXES = Object.freeze(['current_weekly_', 'weekly_', 'week_']);
+const MINIMAX_PROTOCOL_LABELS = Object.freeze({
+  'openai-completions': 'OpenAI Chat Completions',
+  'openai-responses': 'OpenAI Responses',
+  'anthropic-messages': 'Anthropic Messages',
+  'google-generative-ai': 'Google Gemini',
+});
+
+function sanitizeUpstreamMessage(msg, max = 100) {
+  return String(msg || '')
+    .replace(/\b(?:sk-|eyJ)[A-Za-z0-9._-]{8,}/g, '<redacted>')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+/** "19%" | "19" | 19 → percent number (plain values are already percent units). */
+function toPercentNumber(v) {
+  if (typeof v === 'string') {
+    const m = /^\s*(\d+(?:\.\d+)?)\s*%\s*$/.exec(v);
+    if (m) return Number(m[1]);
+  }
+  return toNumber(v);
+}
+
+function pickFirst(obj, keys, parser) {
+  for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+    const n = parser(obj[key]);
+    if (n !== null) return n;
+  }
+  return null;
+}
+
+/**
+ * Derive a usage metric from a MiniMax usage record. A percentage is never
+ * invented from a missing / zero total: the Coding Plan endpoint lists speech,
+ * video and image rows with total_count = 0, which used to render as "100% used".
+ */
+function minimaxMetric(row, prefixes) {
+  for (const p of prefixes) {
+    const used = pickFirst(row, [`${p}used_percent`, `${p}usage_percent`, `${p}used_percentage`], toPercentNumber);
+    if (used !== null) return { usedPercent: clampPct(used) };
+    const remaining = pickFirst(row, [`${p}remaining_percent`, `${p}remain_percent`, `${p}remaining_percentage`], toPercentNumber);
+    if (remaining !== null) return { usedPercent: clampPct(100 - remaining) };
+    const total = pickFirst(row, [`${p}total_count`, `${p}remain_total`], toNumber);
+    if (total !== null && total > 0) {
+      const usedCount = pickFirst(row, [`${p}usage_count`, `${p}used_count`], toNumber);
+      if (usedCount !== null) return { usedPercent: clampPct((usedCount / total) * 100), used: usedCount, total };
+      const remainingCount = pickFirst(row, [`${p}remaining_count`, `${p}remain_count`, `${p}remain_time`], toNumber);
+      if (remainingCount !== null) {
+        const usedN = Math.max(0, total - remainingCount);
+        return { usedPercent: clampPct((usedN / total) * 100), used: usedN, total };
+      }
+    }
+  }
+  return null;
+}
+
+function collectMinimaxRows(body) {
+  const entries = [];
+  const push = (rows, nameKey) => {
+    if (!Array.isArray(rows)) return;
+    for (const row of rows) {
+      if (row && typeof row === 'object') entries.push({ row, nameKey });
+    }
+  };
+  push(body?.model_remains, 'model_name');
+  push(body?.data?.model_remains, 'model_name');
+  push(body?.data?.remains, 'model');
+  return entries;
+}
+
+/** Pick the row that matches the active model, then the chat / general pool, then any row with real data. */
+function selectMinimaxRow(entries, activeModel) {
+  const norm = (v) => String(v || '').trim().toLowerCase();
+  const nameOf = (entry) => norm(entry.row[entry.nameKey]);
+  const usable = (entry) => entry !== undefined && minimaxMetric(entry.row, MINIMAX_INTERVAL_PREFIXES) !== null;
+  const ordered = [];
+  const am = norm(activeModel);
+  if (am) {
+    ordered.push(entries.find((entry) => nameOf(entry) === am));
+    ordered.push(entries.find((entry) => {
+      const n = nameOf(entry);
+      return n && n !== 'general' && (am.startsWith(n) || n.startsWith(am));
+    }));
+  }
+  ordered.push(entries.find((entry) => /^minimax[-_ ]?m\d/i.test(nameOf(entry))));
+  ordered.push(entries.find((entry) => nameOf(entry) === 'general'));
+  for (const candidate of ordered) {
+    if (usable(candidate)) return candidate;
+  }
+  return entries.find(usable) || null;
+}
+
+function buildMinimaxWindows(entry) {
+  const { row } = entry;
+  const windows = [];
+  const spanSec = (startKey, endKey) => {
+    const s = toNumber(row[startKey]);
+    const e = toNumber(row[endKey]);
+    return s !== null && e !== null && e > s ? (e - s) / 1000 : null;
+  };
+
+  const interval = minimaxMetric(row, MINIMAX_INTERVAL_PREFIXES);
+  if (interval) {
+    const meta = classifyRateWindow(spanSec('start_time', 'end_time'), 'fiveHour');
+    windows.push(makeWindow({
+      id: meta.id,
+      shortLabel: meta.shortLabel,
+      shortLabelEn: meta.shortLabelEn,
+      label: meta.label,
+      labelEn: meta.labelEn,
+      usedPercent: interval.usedPercent,
+      used: interval.used,
+      total: interval.total,
+      resetsAt: row.end_time ?? null,
+    }));
+  }
+
+  const weeklyStatus = toNumber(row.current_weekly_status ?? row.weekly_status);
+  const weekly = weeklyStatus === null || weeklyStatus === 1
+    ? minimaxMetric(row, MINIMAX_WEEKLY_PREFIXES)
+    : null;
+  if (weekly) {
+    const meta = classifyRateWindow(spanSec('weekly_start_time', 'weekly_end_time'), 'weekly');
+    windows.push(makeWindow({
+      id: meta.id,
+      shortLabel: meta.shortLabel,
+      shortLabelEn: meta.shortLabelEn,
+      label: meta.label,
+      labelEn: meta.labelEn,
+      usedPercent: weekly.usedPercent,
+      resetsAt: row.weekly_end_time ?? row.week_end_time ?? null,
+    }));
+  }
+  return windows;
+}
+
+function localDateString(ms) {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function minimaxPlanInfo(body, fallbackName) {
+  const p = (body?.data && typeof body.data.plan === 'object' && body.data.plan)
+    || (typeof body?.plan === 'object' && body.plan)
+    || null;
+  const rawType = String(p?.plan_type ?? p?.planType ?? '').trim();
+  const label = String(p?.plan_name ?? p?.planName ?? '').trim().slice(0, 40) || rawType.slice(0, 40);
+  const tierLabel = label ? label.charAt(0).toUpperCase() + label.slice(1) : '';
+  const expireMs = toNumber(p?.expire_time ?? p?.expireTime);
+  return {
+    productName: tierLabel ? `MiniMax ${tierLabel}` : fallbackName,
+    tier: rawType.toLowerCase().slice(0, 24),
+    tierLabel,
+    validEnd: expireMs !== null && expireMs > 0 ? localDateString(expireMs < 1e12 ? expireMs * 1000 : expireMs) : '',
+  };
+}
+
+function shortHost(url) {
+  try { return new URL(url).host; } catch { return String(url); }
+}
+
+function adminFailureHint(err) {
+  if (err?.httpStatus === 403) return '403 token_type_mismatch：需使用 Admin Key';
+  if (err?.httpStatus === 401) return '401：Admin Key 无效或已失效';
+  return sanitizeUpstreamMessage(err?.message, 60) || 'temporarily unavailable';
+}
+
+/**
+ * A valid key without an M Plan subscription has no 5h / weekly windows at all.
+ * Show the pay-as-you-go wallet when an Admin Key is available, otherwise fall
+ * back to local DSH usage telemetry with an explanation instead of a cryptic error.
+ */
+async function buildMiniMaxNoPlanSnapshot(adapter, runtime, source, site, matchCtx, info, signal, now) {
+  const reason = `MiniMax ${info.code}${info.msg ? ` ${info.msg}` : ''}`;
+  const providerId = (matchCtx && matchCtx.providerId) || '';
+
+  let adminError = null;
+  let adminCred = null;
+  try { adminCred = await resolveFirstCredential(runtime, [...site.adminRefs]); } catch {}
+  if (adminCred) {
+    try {
+      const bal = await fetchJson(`${site.adminOrigin}/v1/admin/balance`, {
+        headers: { authorization: `Bearer ${adminCred.token}` },
+        signal,
+        fetchImpl: runtime.fetchImpl,
+      });
+      const available = toNumber(bal?.available_amount);
+      if (available !== null) {
+        const currency = String(bal?.currency || '').toUpperCase() === 'USD' ? 'USD' : 'CNY';
+        const part = (raw, label, labelEn) => {
+          const v = toNumber(raw);
+          return v !== null && v !== 0 ? { label, labelEn, amount: round2(v) } : null;
+        };
+        return buildStatusSnapshot(adapter, {
+          status: 'ok',
+          kind: 'balance',
+          source: `${source.source} + Admin`,
+          plan: { productName: 'MiniMax 按量付费', tier: 'payg', tierLabel: 'PAYG', version: '', level: 'payg', validEnd: '', renewAt: '' },
+          balance: {
+            amount: round2(available),
+            currency,
+            parts: [
+              part(bal.cash_balance, '现金余额', 'Cash'),
+              part(bal.voucher_balance, '代金券', 'Vouchers'),
+              part(bal.overdraft_limit, '授信透支', 'Overdraft'),
+              part(bal.owed_amount, '欠费', 'Owed'),
+            ].filter(Boolean),
+          },
+          coverage: '按量付费钱包余额（该 Key 未订阅 M Plan，无 5 小时/周窗口）',
+          coverageEn: 'Pay-as-you-go wallet balance (no active M Plan, no 5h/weekly windows)',
+          note: `未订阅 M Plan（${reason}），余额来自 Admin API。单击胶囊立即刷新。`,
+          noteEn: `No active M Plan (${reason}); balance comes from the Admin API. Click chip to refresh.`,
+          fetchedAt: now,
+        });
+      }
+    } catch (err) {
+      if (err?.quotaCode === 'caller_aborted' || signal?.aborted) throw err;
+      adminError = err;
+    }
+  }
+
+  let tel = null;
+  try { tel = await runtime.getProviderTelemetry?.(providerId || site.telemetryProvider); } catch {}
+  const dshProfile = providerId ? runtime.getDshProviderProfile?.(providerId) : null;
+  const protocol = dshProfile?.api || 'openai-completions';
+  const adminHint = adminError ? `（${adminFailureHint(adminError)}）` : '';
+  return buildStatusSnapshot(adapter, {
+    status: 'telemetry',
+    kind: 'telemetry',
+    source: source.source,
+    plan: { productName: 'MiniMax API Key', version: '', level: '', validEnd: '', renewAt: '' },
+    coverage: `MiniMax（${site.hostLabel}）· 未订阅 M Plan`,
+    coverageEn: `MiniMax (${site.hostLabel}) · no M Plan`,
+    statusMessage: `API Key 有效，但该账号未订阅 M Plan（${reason}），没有 5 小时/周窗口可查；当前展示本机 DSH 实时用量`,
+    statusMessageEn: `API key is valid but this account has no active M Plan (${reason}); showing local DSH usage telemetry`,
+    note: adminError
+      ? `未订阅 M Plan，Admin 余额查询失败${adminHint}。订阅 M Plan 后即可显示 5 小时/周窗口。`
+      : '未订阅 M Plan：订阅后即可显示 5 小时/周窗口；按量付费余额需另配 Admin Key（MINIMAX_ADMIN_API_KEY，Admin API 目前为 Beta 定向开放）。',
+    noteEn: adminError
+      ? `No M Plan, and the Admin balance lookup failed${adminHint}. Subscribe to M Plan for 5h/weekly windows.`
+      : 'No M Plan: subscribe to see 5h/weekly windows. Pay-as-you-go balance needs a separate Admin Key (MINIMAX_ADMIN_API_KEY; the Admin API is in gated Beta).',
+    telemetry: {
+      protocol,
+      protocolLabel: MINIMAX_PROTOCOL_LABELS[protocol] || protocol,
+      baseHost: site.hostLabel,
+      todayTokens: tel?.todayTokens ?? 0,
+      todayRequests: tel?.todayRequests ?? 0,
+      totalTokens: tel?.totalTokens ?? 0,
+      totalRequests: tel?.totalRequests ?? 0,
+      avgTps: tel?.avgTps ?? null,
+      avgTtftMs: tel?.avgTtftMs ?? null,
+      cacheHitPercent: tel?.cacheHitPercent ?? null,
+    },
+    fetchedAt: now,
+  });
+}
+
 export const minimaxAdapter = {
   id: 'minimax',
   name: 'MiniMax',
   shortName: 'MiniMax',
   category: 'plan',
   tier: 'beta',
+  // Usage rows are reported per model, so the registry caches one snapshot per model.
+  modelScoped: true,
   credentialRef: 'QUOTA_MINIMAX_API_KEY',
   defaultEnvRefs: ['MINIMAX_CN_API_KEY', 'MINIMAX_API_KEY', 'MINIMAX_CODING_API_KEY'],
-  description: 'MiniMax / MiniMax CN Coding & Token Plan 5小时与每周额度',
-  descriptionEn: 'MiniMax / MiniMax CN Coding & Token Plan 5h & weekly quota windows',
-  setupHintZh: '在 MiniMax 控制台创建 Coding/Token Plan Key 后填入（DSH 中 minimax-cn 自动复用 MINIMAX_CN_API_KEY）。',
-  setupHintEn: 'Create a Coding/Token Plan key in the MiniMax console (minimax-cn reuses MINIMAX_CN_API_KEY automatically).',
+  description: 'MiniMax 国内 / 国际 M Plan（Token Plan·Coding Plan）5小时与每周额度；按量付费 Key 需另配 Admin Key 才能显示余额',
+  descriptionEn: 'MiniMax CN / Global M Plan (Token Plan · Coding Plan) 5h & weekly quota; pay-as-you-go keys need a separate Admin Key for balance',
+  setupHintZh: '额度窗口仅对 M Plan 订阅 Key 开放（未订阅会明确提示并显示本机用量）；DSH 中 minimax-cn 自动复用 MINIMAX_CN_API_KEY。按量付费余额可在 DSH 凭据中另存 MINIMAX_ADMIN_API_KEY（国际站 MINIMAX_IO_ADMIN_API_KEY）。',
+  setupHintEn: 'Usage windows require an M Plan key (a pay-as-you-go key gets a clear notice plus local usage telemetry). minimax-cn reuses MINIMAX_CN_API_KEY automatically. For pay-as-you-go balance store MINIMAX_ADMIN_API_KEY (MINIMAX_IO_ADMIN_API_KEY for the global site).',
 
   match({ providerId = '', modelId = '' }) {
     const p = String(providerId || '').toLowerCase();
@@ -777,10 +1228,11 @@ export const minimaxAdapter = {
 
   async resolveSource(runtime, { matchCtx = {} } = {}) {
     const override = runtime.settings.providerOverrides?.[this.id] || {};
-    const official = isOfficialBaseUrl(override.baseUrl, ['api.minimaxi.com', 'api.minimax.cn', 'api.minimax.io']);
+    const official = isOfficialBaseUrl(override.baseUrl, ['api.minimaxi.com', 'api.minimax.cn', 'api.minimax.io', 'www.minimaxi.com', 'www.minimax.io']);
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
     const pLower = String(matchCtx.providerId || '').toLowerCase();
     const isGlobal = pLower === 'minimax' || String(dshProfile?.baseURL || '').includes('minimax.io');
+    const site = isGlobal ? MINIMAX_SITES.global : MINIMAX_SITES.cn;
     const orderedEnv = isGlobal
       ? ['MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_CODING_API_KEY']
       : ['MINIMAX_CN_API_KEY', 'MINIMAX_API_KEY', 'MINIMAX_CODING_API_KEY'];
@@ -789,85 +1241,86 @@ export const minimaxAdapter = {
       : [override.credentialRef, this.credentialRef].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred) return null;
-    const defaultOrigin = isGlobal ? 'https://api.minimax.io' : 'https://api.minimaxi.com';
     return {
       token: cred.token,
       source: cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`,
       fingerprint: `${isGlobal ? 'io' : 'cn'}:${cred.fingerprint}`,
-      baseUrl: (override.baseUrl || defaultOrigin).replace(/\/+$/, ''),
+      baseUrl: (override.baseUrl || site.apiOrigin).replace(/\/+$/, ''),
       isOfficial: official,
+      site: isGlobal ? 'global' : 'cn',
     };
   },
 
-  async fetch(runtime, source, { signal } = {}) {
+  async fetch(runtime, source, { signal, matchCtx } = {}) {
     const now = runtime.now ? runtime.now() : Date.now();
-    let body;
-    try {
-      body = await fetchJson(`${source.baseUrl}/v1/api/openplatform/coding_plan/remains`, {
-        headers: { authorization: `Bearer ${source.token}` },
-        signal,
-        fetchImpl: runtime.fetchImpl,
-      });
-    } catch (err) {
-      if (err?.quotaCode !== 'parse_error' || source.isOfficial === false) throw err;
-      const altHost = source.baseUrl.includes('.io') ? 'https://www.minimax.io' : 'https://www.minimaxi.com';
-      body = await fetchJson(`${altHost}/v1/token_plan/remains`, {
-        headers: { authorization: `Bearer ${source.token}` },
-        signal,
-        fetchImpl: runtime.fetchImpl,
-      });
-    }
-    const br = body?.base_resp;
-    if (br && toNumber(br.status_code) !== 0) {
-      throw quotaError(br.status_code === 401 || br.status_code === 403 ? 'auth_failed' : 'parse_error', `MiniMax status ${br.status_code}`);
-    }
-    const rows = Array.isArray(body?.model_remains)
-      ? body.model_remains
-      : (Array.isArray(body?.data?.model_remains) ? body.data.model_remains : []);
-    const row = rows.find((r) => r && String(r.model_name || '').toLowerCase() === 'general')
-      || rows.find((r) => /^minimax-m/i.test(String(r?.model_name || '')))
-      || rows.find((r) => r && (toNumber(r.current_interval_remaining_percent) !== null || toNumber(r.current_weekly_remaining_percent) !== null));
-    if (!row) throw quotaError('parse_error', 'MiniMax response missing model_remains row');
-    const windows = [];
-    const fiveRem = toNumber(row.current_interval_remaining_percent);
-    if (fiveRem !== null) {
-      windows.push(makeWindow({
-        id: 'fiveHour',
-        shortLabel: '5时',
-        shortLabelEn: '5h',
-        label: '5小时窗口',
-        labelEn: '5-hour window',
-        remainingPercent: fiveRem,
-        resetsAt: row.end_time,
-      }));
-    }
-    if (toNumber(row.current_weekly_status) === 1) {
-      const wkRem = toNumber(row.current_weekly_remaining_percent);
-      if (wkRem !== null) {
-        windows.push(makeWindow({
-          id: 'weekly',
-          shortLabel: '7天',
-          shortLabelEn: '7d',
-          label: '本周窗口',
-          labelEn: 'Weekly window',
-          remainingPercent: wkRem,
-          resetsAt: row.weekly_end_time,
-        }));
+    const site = MINIMAX_SITES[source.site] || MINIMAX_SITES.cn;
+
+    // Try the documented official endpoints in order; alternate hosts are only
+    // used for official keys and are fixed constants.
+    const candidates = [];
+    for (const p of MINIMAX_PLAN_PATHS) candidates.push(`${source.baseUrl}${p}`);
+    if (source.isOfficial !== false) {
+      for (const origin of site.altOrigins) {
+        if (origin === source.baseUrl) continue;
+        for (const p of MINIMAX_PLAN_PATHS) candidates.push(`${origin}${p}`);
       }
     }
-    if (!windows.length) throw quotaError('parse_error', 'MiniMax response had no valid windows');
-    return buildStatusSnapshot(this, {
-      status: 'ok',
-      kind: 'plan',
-      source: source.source,
-      plan: { productName: 'MiniMax Coding Plan', version: '', level: '', validEnd: '', renewAt: '' },
-      windows,
-      coverage: 'MiniMax 套餐池',
-      coverageEn: 'MiniMax plan pool',
-      note: 'MiniMax 账号级套餐池。单击胶囊立即刷新。',
-      noteEn: 'Account-level MiniMax plan pool. Click chip to refresh.',
-      fetchedAt: now,
-    });
+
+    const failures = [];
+    for (const url of candidates) {
+      let body;
+      try {
+        body = await fetchJson(url, {
+          headers: { authorization: `Bearer ${source.token}` },
+          signal,
+          fetchImpl: runtime.fetchImpl,
+        });
+      } catch (err) {
+        if (err?.quotaCode === 'caller_aborted' || signal?.aborted) throw err;
+        // Auth / rate-limit answers are definitive, as are real network failures
+        // and server errors (they would repeat on every official host).
+        const endpointGone = err?.httpStatus === 404 || err?.httpStatus === 405 || err?.httpStatus === 410;
+        const malformed = err?.quotaCode === 'parse_error';
+        if (!endpointGone && !malformed) throw err;
+        failures.push(`${shortHost(url)}: ${sanitizeUpstreamMessage(err?.message, 60) || 'request failed'}`);
+        continue;
+      }
+
+      const baseResp = body && typeof body === 'object' ? body.base_resp : null;
+      const code = toNumber(baseResp?.status_code);
+      const msg = sanitizeUpstreamMessage(baseResp?.status_msg);
+      if (code !== null && code !== 0) {
+        // Account-level answers are identical on every official host: stop here.
+        if (MINIMAX_NO_PLAN_CODES.has(code)) {
+          return buildMiniMaxNoPlanSnapshot(this, runtime, source, site, matchCtx, { code, msg }, signal, now);
+        }
+        if (MINIMAX_AUTH_CODES.has(code)) {
+          throw quotaError('auth_failed', `MiniMax ${code}${msg ? ` ${msg}` : ''}`);
+        }
+        failures.push(`${shortHost(url)}: ${code}${msg ? ` ${msg}` : ''}`);
+        continue;
+      }
+
+      const entry = selectMinimaxRow(collectMinimaxRows(body), matchCtx?.modelId);
+      const windows = entry ? buildMinimaxWindows(entry) : [];
+      if (windows.length > 0) {
+        return buildStatusSnapshot(this, {
+          status: 'ok',
+          kind: 'plan',
+          source: source.source,
+          plan: minimaxPlanInfo(body, 'MiniMax M Plan'),
+          windows,
+          coverage: 'MiniMax M Plan 套餐池',
+          coverageEn: 'MiniMax M Plan pool',
+          note: '额度池为账号级共享。单击胶囊立即刷新。',
+          noteEn: 'Account-level MiniMax M Plan pool. Click chip to refresh.',
+          fetchedAt: now,
+        });
+      }
+      failures.push(`${shortHost(url)}: no usage rows`);
+    }
+
+    throw quotaError('parse_error', failures[0] || 'MiniMax response had no usage rows');
   },
 };
 
@@ -915,12 +1368,16 @@ export const kimiAdapter = {
       : [override.credentialRef, this.credentialRef].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (cred) {
+      const pLower = String(matchCtx.providerId || '').toLowerCase();
+      // Kimi Code has a regional origin (api.kimi.ai) with its own keys and balances.
+      const international = pLower === 'moonshotai' || /kimi[-_.]?(ai|intl|international)/.test(pLower)
+        || /kimi\.ai|moonshot\.ai/.test(String(dshProfile?.baseURL || ''));
       return {
         token: cred.token,
         source: cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`,
         fingerprint: cred.fingerprint,
-        baseUrl: (override.baseUrl || 'https://api.kimi.com').replace(/\/+$/, ''),
-        moonshotOrigin: String(matchCtx.providerId || '').toLowerCase() === 'moonshotai' ? 'https://api.moonshot.ai' : 'https://api.moonshot.cn',
+        baseUrl: (override.baseUrl || (international ? 'https://api.kimi.ai' : 'https://api.kimi.com')).replace(/\/+$/, ''),
+        moonshotOrigin: international ? 'https://api.moonshot.ai' : 'https://api.moonshot.cn',
         isOfficial: official,
       };
     }
@@ -977,13 +1434,19 @@ export const kimiAdapter = {
         }
       }
       if (body.usages && typeof body.usages === 'object') {
-        for (const [k, target] of [['limit_5h', 'fiveHour'], ['limit_7d', 'weekly'], ['limit_month_total', 'monthly']]) {
+        // `limit_month_code` is the monthly key of newer tiers; whichever monthly key is present counts once.
+        for (const [k, target] of [['limit_5h', 'fiveHour'], ['limit_7d', 'weekly'], ['limit_month_total', 'monthly'], ['limit_month_code', 'monthly']]) {
           const d = body.usages[k];
           const ratio = toNumber(d?.used_ratio ?? d?.usedRatio);
           if (ratio !== null) addWin(target, ratio * 100, d.reset_time ?? d.resetTime);
         }
       }
       const windows = ['fiveHour', 'weekly', 'monthly'].map((k) => map[k]).filter(Boolean);
+      // 加油包 (Extra Usage): pay-as-you-go credits used once the plan windows are exhausted.
+      const booster = toNumber(body?.boosterWallet?.balance?.amountLeft);
+      const boosterBalance = booster !== null && booster >= 0
+        ? { amount: round2(booster), currency: 'CNY', note: '加油包 / Extra Usage' }
+        : null;
       if (windows.length > 0) {
         return buildStatusSnapshot(this, {
           status: 'ok',
@@ -991,6 +1454,7 @@ export const kimiAdapter = {
           source: source.source,
           plan: { productName: 'Kimi Code Plan', version: '', level: '', validEnd: '', renewAt: '' },
           windows,
+          balance: boosterBalance,
           coverage: 'Kimi Code 订阅模型',
           coverageEn: 'Kimi Code subscription models',
           note: 'Kimi Code 订阅额度池。单击胶囊立即刷新。',
@@ -1011,19 +1475,38 @@ export const kimiAdapter = {
       signal,
       fetchImpl: runtime.fetchImpl,
     });
-    const raw = bal?.available_balance ?? bal?.balance ?? bal?.data?.available_balance ?? bal?.data?.balance;
+    const src = bal?.data && typeof bal.data === 'object' ? bal.data : bal;
+    const raw = src?.available_balance ?? src?.balance;
     const v = toNumber(raw);
     if (v === null) throw quotaError('parse_error', 'Moonshot balance response invalid');
     const currency = moonOrigin.endsWith('.ai') ? 'USD' : 'CNY';
+    // Break the total down so a zero balance is self-explanatory (cash vs. vouchers).
+    const part = (rawVal, label, labelEn) => {
+      const n = toNumber(rawVal);
+      return n !== null ? { label, labelEn, amount: round2(n) } : null;
+    };
     return buildStatusSnapshot(this, {
       status: 'ok',
       kind: 'balance',
       source: source.source,
-      balance: { amount: round2(v), currency, note: 'PAYG' },
-      coverage: 'Moonshot 按量余额',
-      coverageEn: 'Moonshot PAYG balance',
-      note: '按量付费余额。单击胶囊立即刷新。',
-      noteEn: 'Moonshot PAYG balance. Click chip to refresh.',
+      plan: { productName: 'Moonshot 按量付费', tier: 'payg', tierLabel: 'PAYG', version: '', level: 'payg', validEnd: '', renewAt: '' },
+      balance: {
+        amount: round2(v),
+        currency,
+        note: 'PAYG',
+        parts: [
+          part(src?.cash_balance, '现金余额', 'Cash'),
+          part(src?.voucher_balance, '代金券', 'Vouchers'),
+        ].filter(Boolean),
+      },
+      coverage: 'Moonshot 按量付费钱包余额（Kimi Code 会员窗口需会员 Key）',
+      coverageEn: 'Moonshot pay-as-you-go wallet (Kimi Code membership windows need a membership key)',
+      note: authRejected
+        ? '该 Key 不是 Kimi Code 会员 Key（订阅接口返回 401），显示的是 Moonshot 按量付费钱包余额。单击胶囊立即刷新。'
+        : '当前展示 Moonshot 按量付费钱包余额。单击胶囊立即刷新。',
+      noteEn: authRejected
+        ? 'This is not a Kimi Code membership key (usage endpoint answered 401); showing the Moonshot pay-as-you-go wallet. Click chip to refresh.'
+        : 'Showing the Moonshot pay-as-you-go wallet. Click chip to refresh.',
       fetchedAt: now,
     });
   },
@@ -1100,29 +1583,60 @@ export const copilotAdapter = {
       signal,
       fetchImpl: runtime.fetchImpl,
     });
-    const snaps = body?.quota_snapshots || {};
-    const prem = snaps.premium_interactions;
+    const snaps = body?.quota_snapshots && typeof body.quota_snapshots === 'object' ? body.quota_snapshots : {};
+    const accountReset = body?.quota_reset_date_utc || body?.quota_reset_date || null;
+    const tokenBased = body?.token_based_billing === true;
+
+    // GitHub reports one snapshot per quota type. `has_quota: false` means that
+    // type does not apply to the plan (a token-based account has no premium
+    // interactions at all) and must never be read as "100% used".
+    const defs = [
+      ['chat', 'chat', '对话', 'Chat', 'Copilot Chat 月度额度', 'Monthly Copilot Chat allowance'],
+      ['completions', 'completions', '补全', 'Compl', '代码补全月度额度', 'Monthly code completion allowance'],
+      ['premium_interactions', 'premium', '高级请求', 'Prem', '月度高级请求', 'Monthly premium requests'],
+    ];
+    const entries = defs.map(([key, id, shortLabel, shortLabelEn, label, labelEn]) => ({ key, id, shortLabel, shortLabelEn, label, labelEn }));
+    // Future quota types still show up instead of silently disappearing.
+    for (const key of Object.keys(snaps)) {
+      if (defs.some(([d]) => d === key)) continue;
+      const safe = String(key).toLowerCase().replace(/[^a-z0-9_]+/g, '_').slice(0, 24) || 'quota';
+      entries.push({ key, id: `q_${safe}`, shortLabel: safe.slice(0, 8), shortLabelEn: safe.slice(0, 8), label: key, labelEn: key });
+    }
+
     const windows = [];
-    const resetAt = body?.quota_reset_date_utc || body?.quota_reset_date || null;
-    if (prem && typeof prem === 'object' && !prem.unlimited) {
-      const remPct = toNumber(prem.percent_remaining);
-      const total = toNumber(prem.entitlement);
-      const remaining = toNumber(prem.remaining);
-      const used = total !== null && remaining !== null ? Math.max(0, total - remaining) : null;
-      windows.push(makeWindow({
-        id: 'monthly',
-        shortLabel: '高级请求',
-        shortLabelEn: 'Prem',
-        label: '月度高级请求',
-        labelEn: 'Monthly premium requests',
-        remainingPercent: remPct,
-        used,
+    let sawSnapshot = false;
+    let sawUnlimited = false;
+    for (const entry of entries) {
+      const q = snaps[entry.key];
+      if (!q || typeof q !== 'object') continue;
+      sawSnapshot = true;
+      if (q.unlimited === true) {
+        sawUnlimited = true;
+        continue;
+      }
+      if (q.has_quota === false) continue;
+      const remaining = toNumber(q.remaining) ?? toNumber(q.quota_remaining);
+      const total = toNumber(q.entitlement);
+      const usedCredits = toNumber(q.credits_used);
+      const credits = q.token_based_billing === true || (q.token_based_billing !== false && tokenBased);
+      const window = makeWindow({
+        id: entry.id,
+        shortLabel: entry.shortLabel,
+        shortLabelEn: entry.shortLabelEn,
+        label: entry.label,
+        labelEn: entry.labelEn,
+        remainingPercent: toNumber(q.percent_remaining),
+        used: usedCredits !== null && credits
+          ? usedCredits
+          : (total !== null && remaining !== null ? Math.max(0, total - remaining) : null),
         remaining,
         total,
-        unit: 'reqs',
-        resetsAt: resetAt,
-      }));
+        unit: credits ? 'credits' : 'reqs',
+        resetsAt: toNumber(q.quota_reset_at) > 0 ? q.quota_reset_at : accountReset,
+      });
+      if (window) windows.push(window);
     }
+
     const copilotTierMap = {
       free: 'Free',
       individual: 'Pro',
@@ -1135,13 +1649,14 @@ export const copilotAdapter = {
     const rawCpTier = String(body?.copilot_plan || '').trim().toLowerCase();
     const cpTierLabel = copilotTierMap[rawCpTier] || (rawCpTier ? rawCpTier[0].toUpperCase() + rawCpTier.slice(1) : '');
     const cpProductName = cpTierLabel ? `Copilot ${cpTierLabel}` : 'GitHub Copilot';
+    const plan = { productName: cpProductName, tier: rawCpTier, tierLabel: cpTierLabel, version: '', level: rawCpTier, validEnd: '', renewAt: '' };
 
-    if (!windows.length) {
+    if (windows.length === 0) {
       return buildStatusSnapshot(this, {
         status: 'ok',
         kind: 'plan',
         source: source.source,
-        plan: { productName: cpProductName, tier: rawCpTier, tierLabel: cpTierLabel, version: '', level: rawCpTier, validEnd: '', renewAt: '' },
+        plan,
         windows: [makeWindow({
           id: 'monthly',
           shortLabel: '额度',
@@ -1150,12 +1665,16 @@ export const copilotAdapter = {
           labelEn: 'Copilot plan',
           usedPercent: 0,
           remainingPercent: 100,
-          resetsAt: resetAt,
+          resetsAt: accountReset,
         })],
         coverage: 'GitHub Copilot 全部模型',
         coverageEn: 'All GitHub Copilot models',
-        note: '当前套餐未限制高级请求或为不限量档位。',
-        noteEn: 'Unlimited or unrestricted Copilot tier.',
+        note: sawUnlimited
+          ? '当前套餐为不限量档位。单击胶囊立即刷新。'
+          : '当前套餐未返回适用的额度快照。单击胶囊立即刷新。',
+        noteEn: sawUnlimited
+          ? 'Unlimited Copilot tier. Click chip to refresh.'
+          : 'No applicable quota snapshot was returned for this plan. Click chip to refresh.',
         fetchedAt: now,
       });
     }
@@ -1163,12 +1682,12 @@ export const copilotAdapter = {
       status: 'ok',
       kind: 'plan',
       source: source.source,
-      plan: { productName: cpProductName, tier: rawCpTier, tierLabel: cpTierLabel, version: '', level: rawCpTier, validEnd: '', renewAt: '' },
+      plan,
       windows,
-      coverage: 'GitHub Copilot 高级模型池',
-      coverageEn: 'GitHub Copilot premium model pool',
-      note: '月度高级请求额度按账号共享。单击胶囊立即刷新。',
-      noteEn: 'Account-level monthly premium request quota. Click chip to refresh.',
+      coverage: 'GitHub Copilot 月度额度池',
+      coverageEn: 'GitHub Copilot monthly allowance pool',
+      note: '额度按账号共享、每月重置。单击胶囊立即刷新。',
+      noteEn: 'Account-level allowance, reset monthly. Click chip to refresh.',
       fetchedAt: now,
     });
   },
@@ -1280,29 +1799,56 @@ export const geminiAdapter = {
       });
     }
     const endpoint = source.baseUrl || 'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota';
+    // The same client headers the official Gemini CLI sends.
+    const apiHeaders = {
+      authorization: `Bearer ${source.token}`,
+      'content-type': 'application/json',
+      'user-agent': 'GeminiCLI/0.9.0 (dsh-quota-statusbar) google-api-nodejs-client/10.3.0',
+      'x-goog-api-client': 'gl-node/22.21.1',
+    };
+    // `retrieveUserQuota` needs the cloudaicompanionProject that `loadCodeAssist` reports;
+    // an empty body is rejected with 400. loadCodeAssist also names the account tier.
+    let projectId = source.projectId || '';
+    let tierLabel = source.tierLabel || '';
+    if (!projectId || !tierLabel) {
+      try {
+        const load = await fetchJson(source.baseUrl ? endpoint.replace(/[^/:]*$/, 'loadCodeAssist') : 'https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist', {
+          method: 'POST',
+          headers: apiHeaders,
+          body: { metadata: { ideType: 'IDE_UNSPECIFIED', platform: 'PLATFORM_UNSPECIFIED', pluginType: 'GEMINI' } },
+          signal,
+          fetchImpl: runtime.fetchImpl,
+        });
+        const project = load?.cloudaicompanionProject;
+        projectId = projectId || (typeof project === 'string' ? project : String(project?.id || project?.projectId || ''));
+        tierLabel = tierLabel || String(load?.currentTier?.name || load?.paidTier?.name || '').trim();
+      } catch (err) {
+        // A custom endpoint may not serve loadCodeAssist; only an auth failure is fatal here.
+        if (err?.quotaCode === 'auth_failed' || err?.quotaCode === 'caller_aborted' || signal?.aborted) throw err;
+      }
+    }
     const body = await fetchJson(endpoint, {
       method: 'POST',
-      headers: {
-        authorization: `Bearer ${source.token}`,
-        'content-type': 'application/json',
-      },
-      body: source.projectId ? { project: source.projectId } : {},
+      headers: apiHeaders,
+      body: projectId ? { project: projectId } : {},
       signal,
       fetchImpl: runtime.fetchImpl,
     });
+    // One bucket per model: `remainingFraction` (0..1) is what is left until `resetTime`.
     const buckets = Array.isArray(body?.buckets) ? body.buckets : [];
     const windows = [];
-    for (const b of buckets.slice(0, 2)) {
+    for (const b of buckets.slice(0, 6)) {
       const remFrac = toNumber(b?.remainingFraction);
       if (remFrac === null) continue;
       const remPct = round1(clampPct(remFrac <= 1 ? remFrac * 100 : remFrac));
-      const label = b.modelId || 'Gemini Quota';
+      const model = String(b.modelId || '').trim() || `quota-${windows.length + 1}`;
+      const short = model.replace(/^gemini[-_\s]?/i, '').replace(/[-_]+/g, ' ').trim().slice(0, 12) || model.slice(0, 12);
       windows.push(makeWindow({
-        id: windows.length === 0 ? 'fiveHour' : 'weekly',
-        shortLabel: windows.length === 0 ? '主池' : '副池',
-        shortLabelEn: windows.length === 0 ? 'Pool' : 'Alt',
-        label,
-        labelEn: label,
+        id: `g_${model.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 32) || String(windows.length)}`,
+        shortLabel: short,
+        shortLabelEn: short,
+        label: model,
+        labelEn: model,
         remainingPercent: remPct,
         resetsAt: b.resetTime || null,
       }));
@@ -1312,12 +1858,12 @@ export const geminiAdapter = {
       status: 'ok',
       kind: 'plan',
       source: source.source,
-      plan: { productName: 'Gemini Code Assist', version: '', level: '', validEnd: '', renewAt: '' },
+      plan: { productName: 'Gemini Code Assist', tier: tierLabel.toLowerCase(), tierLabel, version: '', level: tierLabel.toLowerCase(), validEnd: '', renewAt: '' },
       windows,
-      coverage: 'Gemini 模型额度桶',
-      coverageEn: 'Gemini model quota buckets',
-      note: '数据来自 Gemini Code Assist 额度接口。',
-      noteEn: 'Quota from Gemini Code Assist endpoint.',
+      coverage: 'Gemini 各模型的 Code Assist 额度桶（按模型分别计算）',
+      coverageEn: 'Gemini Code Assist quota buckets, one per model',
+      note: '每个窗口对应一个模型的剩余额度与重置时间，数据来自 Gemini Code Assist 额度接口。单击胶囊立即刷新。',
+      noteEn: 'Each window is one model\'s remaining quota and reset time, from the Gemini Code Assist endpoint. Click chip to refresh.',
       fetchedAt: now,
     });
   },
@@ -1334,9 +1880,9 @@ export const grokAdapter = {
   tier: 'extensible',
   credentialRef: 'QUOTA_GROK_API_KEY',
   defaultEnvRefs: ['XAI_MANAGEMENT_API_KEY', 'XAI_API_KEY', 'GROK_API_KEY'],
-  description: 'xAI Grok 余额/额度适配器（支持自定义管理端点或拓展脚本接入）',
+  description: 'xAI Grok 余额适配器：配置 Management Key + team_id 时读取官方 Management API 账务，推理 Key 展示本机用量',
   descriptionEn: 'xAI Grok balance/quota adapter (supports custom endpoint or drop-in script)',
-  setupHintZh: 'xAI 推理 Key 无公开余额接口；请填写自定义额度端点，或放入 ~/.dsh/quota-adapters/grok.mjs。',
+  setupHintZh: 'xAI 推理 Key 无公开余额接口；如需余额请配置 Management Key（QUOTA_GROK_MANAGEMENT_KEY / XAI_MANAGEMENT_API_KEY）与 team_id（覆盖项 extra.teamId 或 XAI_TEAM_ID）。',
   setupHintEn: 'xAI inference keys expose no public balance API; set a custom endpoint or drop ~/.dsh/quota-adapters/grok.mjs.',
 
   match({ providerId = '', modelId = '' }) {
@@ -1350,7 +1896,8 @@ export const grokAdapter = {
   async resolveSource(runtime, { matchCtx = {} } = {}) {
     const override = runtime.settings.providerOverrides?.[this.id] || {};
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
-    const refs = [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean);
+    // A management key unlocks the Management API billing endpoints; inference keys only get telemetry.
+    const refs = [override.credentialRef, 'QUOTA_GROK_MANAGEMENT_KEY', ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred && !override.baseUrl) return null;
     return {
@@ -1358,37 +1905,98 @@ export const grokAdapter = {
       baseUrl: (override.baseUrl || '').replace(/\/+$/, ''),
       source: cred ? (cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`) : 'custom-endpoint',
       fingerprint: cred ? cred.fingerprint : `grok:${sha16(override.baseUrl)}`,
+      managementKey: Boolean(cred && /management/i.test(String(cred.ref))),
     };
   },
 
   async fetch(runtime, source, { signal, matchCtx } = {}) {
     const now = runtime.now ? runtime.now() : Date.now();
+    const telemetry = async (statusMessage, statusMessageEn, note, noteEn) => buildStatusSnapshot(this, {
+      status: 'telemetry',
+      kind: 'telemetry',
+      source: source.source,
+      plan: { productName: 'Grok (xAI)', version: 'OpenAI Chat Completions', level: '', validEnd: '', renewAt: '' },
+      coverage: 'xAI Grok API Key',
+      coverageEn: 'xAI Grok API Key',
+      statusMessage,
+      statusMessageEn,
+      note,
+      noteEn,
+      telemetry: await localTelemetry(runtime, matchCtx?.providerId || 'xai', 'openai-completions', 'OpenAI Chat Completions', 'api.x.ai'),
+      fetchedAt: now,
+    });
+
     if (!source.baseUrl) {
-      let tel = null;
-      try { tel = await runtime.getProviderTelemetry?.(matchCtx?.providerId || 'xai'); } catch {}
+      // Inference keys have no billing endpoint. The separate Management API can be
+      // queried when a management key and a team id are configured.
+      const override = runtime.settings.providerOverrides?.[this.id] || {};
+      const teamId = String(override.extra?.teamId || runtime.env?.XAI_TEAM_ID || '').trim();
+      if (!source.managementKey) {
+        return telemetry(
+          'xAI 推理 Key 无公开余额接口（官方仅在独立的 Management API 提供账务查询），当前展示本机 DSH 实时统计用量',
+          'xAI inference keys expose no public balance endpoint (billing lives on the separate Management API); showing local DSH usage telemetry',
+          '如需余额，请配置 xAI Management Key 与 team_id（覆盖项 extra.teamId 或环境变量 XAI_TEAM_ID），或填写自定义额度端点。',
+          'For a balance, configure an xAI management key and a team id, or a custom quota endpoint.',
+        );
+      }
+      if (!teamId) {
+        return telemetry(
+          '已检测到 xAI Management Key，但未配置 team_id：请在供应商覆盖项填写 extra.teamId 或设置环境变量 XAI_TEAM_ID',
+          'An xAI management key is configured but team_id is missing: set extra.teamId in the provider override or the XAI_TEAM_ID environment variable',
+          'Management API 的账务接口按 team 查询。',
+          'Management API billing endpoints are queried per team.',
+        );
+      }
+      const headers = { authorization: `Bearer ${source.token}`, accept: 'application/json' };
+      const mgmt = `https://management-api.x.ai/v1/billing/teams/${encodeURIComponent(teamId)}`;
+      // Every amount is a string in USD cents (`"20000"` or `{ val: "-4500" }`).
+      const usd = (value) => {
+        const n = toNumber(value && typeof value === 'object' ? value.val : value);
+        return n === null ? null : round2(n / 100);
+      };
+      const invoice = await fetchJson(`${mgmt}/postpaid/invoice/preview`, { headers, signal, fetchImpl: runtime.fetchImpl });
+      const core = invoice?.coreInvoice && typeof invoice.coreInvoice === 'object' ? invoice.coreInvoice : {};
+      const limitUsd = usd(invoice?.effectiveSpendingLimit);
+      const spentUsd = usd(core.amountBeforeVat);
+      const prepaidUsd = usd(core.prepaidCredits);
+      const prepaidUsedUsd = usd(core.prepaidCreditsUsed);
+      const windows = [];
+      if (limitUsd !== null && limitUsd > 0 && spentUsd !== null) {
+        windows.push(makeWindow({
+          id: 'spendingLimit',
+          shortLabel: '消费限额',
+          shortLabelEn: 'Spend limit',
+          label: '本期消费限额（后付）',
+          labelEn: 'Postpaid spending limit this period',
+          usedPercent: (spentUsd / limitUsd) * 100,
+          used: spentUsd,
+          remaining: Math.max(0, limitUsd - spentUsd),
+          total: limitUsd,
+          unit: 'USD',
+        }));
+      }
+      // A negative `prepaidCredits` value is prepaid credit still available.
+      const balance = prepaidUsd !== null && prepaidUsd < 0
+        ? {
+            amount: round2(Math.abs(prepaidUsd)),
+            currency: 'USD',
+            parts: prepaidUsedUsd !== null ? [{ label: '已使用预付额度', labelEn: 'Prepaid used', amount: prepaidUsedUsd }] : [],
+          }
+        : null;
+      if (windows.length === 0 && !balance) {
+        throw quotaError('parse_error', 'xAI Management API invoice preview had no usable amounts');
+      }
       return buildStatusSnapshot(this, {
-        status: 'telemetry',
-        kind: 'telemetry',
-        source: source.source,
-        plan: { productName: 'Grok (xAI)', version: 'OpenAI Chat Completions', level: '', validEnd: '', renewAt: '' },
-        coverage: 'xAI Grok API Key',
-        coverageEn: 'xAI Grok API Key',
-        statusMessage: 'xAI 推理 Key 无公开余额接口，当前展示本机 DSH 实时统计用量（可在供应商设置填写自定义余额端点或放入 ~/.dsh/quota-adapters/grok.mjs）',
-        statusMessageEn: 'xAI inference keys expose no public balance endpoint; showing local DSH usage telemetry',
-        note: '当前展示本机 DSH 实时统计用量；如需余额可在插件设置配置自定义查询地址。',
-        noteEn: 'Showing local DSH usage telemetry; set a custom endpoint in Settings if available.',
-        telemetry: {
-          protocol: 'openai-completions',
-          protocolLabel: 'OpenAI Chat Completions',
-          baseHost: 'api.x.ai',
-          todayTokens: tel?.todayTokens ?? 0,
-          todayRequests: tel?.todayRequests ?? 0,
-          totalTokens: tel?.totalTokens ?? 0,
-          totalRequests: tel?.totalRequests ?? 0,
-          avgTps: tel?.avgTps ?? null,
-          avgTtftMs: tel?.avgTtftMs ?? null,
-          cacheHitPercent: tel?.cacheHitPercent ?? null,
-        },
+        status: 'ok',
+        kind: balance && windows.length === 0 ? 'balance' : 'plan',
+        source: `${source.source} + Management API`,
+        plan: { productName: 'xAI Team', tier: 'team', tierLabel: 'Team', version: '', level: 'team', validEnd: '', renewAt: '' },
+        windows,
+        balance,
+        coverage: 'xAI Management API 账务（按 team）',
+        coverageEn: 'xAI Management API billing (per team)',
+        note: '数据来自 xAI Management API /postpaid/invoice/preview（金额为美元）。单击胶囊立即刷新。',
+        noteEn: 'Amounts from the xAI Management API /postpaid/invoice/preview (USD). Click chip to refresh.',
         fetchedAt: now,
       });
     }
@@ -1413,209 +2021,11 @@ export const grokAdapter = {
   },
 };
 
-/* ============================================================================
- * 9-11. Ecosystem Extensible Adapters: Antigravity, Oh My Pi, WorkBuddy
- * ========================================================================== */
-function makeEcosystemAdapter({
-  id,
-  name,
-  shortName,
-  credentialRef,
-  defaultEnvRefs,
-  description,
-  descriptionEn,
-  matchPatterns,
-  detectLocalFn,
-  localHint,
-  localHintEn,
-}) {
-  return {
-    id,
-    name,
-    shortName,
-    category: 'plan',
-    tier: 'extensible',
-    credentialRef,
-    defaultEnvRefs,
-    description,
-    descriptionEn,
-    setupHintZh: `也可填写自定义额度端点，或放入 ~/.dsh/quota-adapters/${id}.mjs 接入实时额度。`,
-    setupHintEn: `Set a custom quota endpoint or drop ~/.dsh/quota-adapters/${id}.mjs for live quota.`,
 
-    match({ providerId = '', modelId = '' }) {
-      const p = String(providerId || '').toLowerCase();
-      const m = String(modelId || '').toLowerCase();
-      for (const re of matchPatterns) {
-        if (re.test(p)) return 94;
-        if (re.test(m)) return 86;
-      }
-      return 0;
-    },
+// Antigravity has a dedicated adapter (OS keychain token / local language server).
+export { antigravityAdapter };
 
-    async resolveSource(runtime) {
-      const override = runtime.settings.providerOverrides?.[id] || {};
-      const refs = [override.credentialRef, credentialRef, ...defaultEnvRefs].filter(Boolean);
-      const cred = await resolveFirstCredential(runtime, refs);
-      const baseUrl = (override.baseUrl || '').replace(/\/+$/, '');
-      if (baseUrl) {
-        return {
-          token: cred?.token || '',
-          baseUrl,
-          source: cred ? `custom (${cred.ref})` : 'custom-endpoint',
-          fingerprint: `${id}:${sha16(baseUrl + ':' + (cred?.fingerprint || ''))}`,
-        };
-      }
-      if (runtime.settings.localCliAutoDiscovery && typeof detectLocalFn === 'function') {
-        const local = detectLocalFn();
-        if (local) {
-          return {
-            localDetected: true,
-            localPath: local.path,
-            source: local.label,
-            fingerprint: `${id}:local:${sha16(local.path)}`,
-          };
-        }
-      }
-      if (cred) {
-        return {
-          token: cred.token,
-          baseUrl: '',
-          source: cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`,
-          fingerprint: cred.fingerprint,
-        };
-      }
-      return null;
-    },
 
-    async fetch(runtime, source, { signal } = {}) {
-      const now = runtime.now ? runtime.now() : Date.now();
-      if (source.baseUrl) {
-        const body = await fetchJson(source.baseUrl, {
-          headers: source.token ? { authorization: `Bearer ${source.token}` } : {},
-          signal,
-          fetchImpl: runtime.fetchImpl,
-        });
-        const windows = [];
-        const p5 = toNumber(body?.fiveHour?.usedPercent ?? body?.usedPercent ?? body?.percent);
-        const r5 = toNumber(body?.fiveHour?.remainingPercent ?? body?.remainingPercent);
-        if (p5 !== null || r5 !== null) {
-          windows.push(makeWindow({
-            id: 'fiveHour',
-            shortLabel: '5时',
-            shortLabelEn: '5h',
-            label: '当前窗口',
-            labelEn: 'Primary window',
-            usedPercent: p5,
-            remainingPercent: r5,
-            resetsAt: body?.fiveHour?.resetsAt ?? body?.resetsAt ?? null,
-          }));
-        }
-        const p7 = toNumber(body?.weekly?.usedPercent);
-        const r7 = toNumber(body?.weekly?.remainingPercent);
-        if (p7 !== null || r7 !== null) {
-          windows.push(makeWindow({
-            id: 'weekly',
-            shortLabel: '7天',
-            shortLabelEn: '7d',
-            label: '本周窗口',
-            labelEn: 'Weekly window',
-            usedPercent: p7,
-            remainingPercent: r7,
-            resetsAt: body?.weekly?.resetsAt ?? null,
-          }));
-        }
-        if (windows.length > 0) {
-          return buildStatusSnapshot(this, {
-            status: 'ok',
-            kind: 'plan',
-            source: source.source,
-            plan: { productName: body?.planName || name, version: '', level: '', validEnd: body?.validEnd || '', renewAt: '' },
-            windows,
-            coverage: `${name} 额度池`,
-            coverageEn: `${name} quota pool`,
-            fetchedAt: now,
-          });
-        }
-        const bal = parseCurrency(body?.balance ?? body?.amount, body?.currency || 'USD');
-        if (bal) {
-          return buildStatusSnapshot(this, {
-            status: 'ok',
-            kind: 'balance',
-            source: source.source,
-            balance: bal,
-            coverage: `${name} 余额`,
-            coverageEn: `${name} balance`,
-            fetchedAt: now,
-          });
-        }
-        throw quotaError('parse_error', `${name} endpoint returned unrecognized payload`);
-      }
-
-      return buildStatusSnapshot(this, {
-        status: 'stub',
-        kind: 'plan',
-        source: source.source,
-        statusMessage: source.localDetected ? localHint : `已就绪可扩展适配器（${name}）：可在设置填入额度端点或放入 ~/.dsh/quota-adapters/${id}.mjs`,
-        statusMessageEn: source.localDetected ? localHintEn : `Extensible adapter ready (${name}): set a custom endpoint in Settings or drop ~/.dsh/quota-adapters/${id}.mjs`,
-        fetchedAt: now,
-      });
-    },
-  };
-}
-
-export const antigravityAdapter = makeEcosystemAdapter({
-  id: 'antigravity',
-  name: 'Antigravity',
-  shortName: 'Antigravity',
-  credentialRef: 'QUOTA_ANTIGRAVITY_TOKEN',
-  defaultEnvRefs: ['ANTIGRAVITY_API_KEY', 'ANTIGRAVITY_TOKEN'],
-  description: 'Antigravity 额度适配器（自动检测 ~/.gemini/antigravity，支持自定义端点与脚本拓展）',
-  descriptionEn: 'Antigravity quota adapter (detects ~/.gemini/antigravity + custom endpoint/script extension)',
-  matchPatterns: [/antigravity/, /\bagy\b/],
-  detectLocalFn() {
-    const dir = path.join(os.homedir(), '.gemini', 'antigravity');
-    return fs.existsSync(dir) ? { path: dir, label: 'local (~/.gemini/antigravity)' } : null;
-  },
-  localHint: '已检测到本机 ~/.gemini/antigravity；请在插件设置填写额度端点或放入 ~/.dsh/quota-adapters/antigravity.mjs 接入实时额度',
-  localHintEn: 'Detected local ~/.gemini/antigravity; set an endpoint in Settings or drop ~/.dsh/quota-adapters/antigravity.mjs for live quota',
-});
-
-export const ohMyPiAdapter = makeEcosystemAdapter({
-  id: 'oh-my-pi',
-  name: 'Oh My Pi',
-  shortName: 'OhMyPi',
-  credentialRef: 'QUOTA_OMP_TOKEN',
-  defaultEnvRefs: ['OH_MY_PI_API_KEY', 'OMP_API_KEY'],
-  description: 'Oh My Pi / pi-ai 生态适配器（支持自动检测 ~/.pi/agent 或 ~/.omp 与自定义拓展）',
-  descriptionEn: 'Oh My Pi / pi-ai ecosystem adapter (detects ~/.pi/agent or ~/.omp + extensible hook)',
-  matchPatterns: [/oh[-_ ]?my[-_ ]?pi/, /\bomp\b/, /^pi[-_]/],
-  detectLocalFn() {
-    for (const rel of [['.omp'], ['.pi', 'agent']]) {
-      const dir = path.join(os.homedir(), ...rel);
-      if (fs.existsSync(dir)) return { path: dir, label: `local (~/${rel.join('/')})` };
-    }
-    return null;
-  },
-  localHint: '已检测到本机 Oh My Pi 目录；可在设置绑定自定义端点或放入 ~/.dsh/quota-adapters/oh-my-pi.mjs 接入实时额度',
-  localHintEn: 'Detected local Oh My Pi directory; bind a custom endpoint or drop ~/.dsh/quota-adapters/oh-my-pi.mjs',
-});
-
-export const workbuddyAdapter = makeEcosystemAdapter({
-  id: 'workbuddy',
-  name: 'WorkBuddy',
-  shortName: 'WorkBuddy',
-  credentialRef: 'QUOTA_WORKBUDDY_TOKEN',
-  defaultEnvRefs: ['WORKBUDDY_API_KEY', 'WORKBUDDY_TOKEN'],
-  description: 'WorkBuddy 用量与额度适配器（自动检测 ~/.workbuddy/workbuddy.db 与自定义拓展）',
-  descriptionEn: 'WorkBuddy usage & quota adapter (detects ~/.workbuddy/workbuddy.db + extensible hook)',
-  matchPatterns: [/workbuddy/, /work-buddy/, /\bwb[-_]/],
-  detectLocalFn() {
-    const db = path.join(os.homedir(), '.workbuddy', 'workbuddy.db');
-    return fs.existsSync(db) ? { path: db, label: 'local (~/.workbuddy/workbuddy.db)' } : null;
-  },
-  localHint: '已检测到 ~/.workbuddy/workbuddy.db；可在设置配置额度端点或通过 ~/.dsh/quota-adapters/workbuddy.mjs 拓展读取',
-  localHintEn: 'Detected ~/.workbuddy/workbuddy.db; configure an endpoint or drop ~/.dsh/quota-adapters/workbuddy.mjs',
-});
 
 /* ============================================================================
  * 12. OpenRouter (https://openrouter.ai/api/v1/credits + /api/v1/key)
@@ -1663,76 +2073,111 @@ export const openrouterAdapter = {
     const headers = { authorization: `Bearer ${source.token}` };
     const fetchImpl = runtime.fetchImpl;
 
-    // 1. Try /credits (total_credits & total_usage)
-    try {
-      const body = await fetchJson(`${source.baseUrl}/credits`, { headers, signal, fetchImpl });
-      const d = body?.data || body;
-      const total = toNumber(d?.total_credits);
-      const used = toNumber(d?.total_usage);
-      if (total !== null && used !== null) {
-        const remaining = round2(Math.max(0, total - used));
-        return buildStatusSnapshot(this, {
-          status: 'ok',
-          kind: 'balance',
-          source: source.source,
-          balance: {
-            amount: remaining,
+    // /key answers for every API key. /credits is management-key only (403 otherwise),
+    // so it is consulted solely for keys that identify themselves as management keys.
+    const keyBody = await fetchJson(`${source.baseUrl}/key`, { headers, signal, fetchImpl });
+    const key = keyBody?.data && typeof keyBody.data === 'object' ? keyBody.data : keyBody;
+    const limit = toNumber(key?.limit);
+    const limitRemaining = toNumber(key?.limit_remaining);
+    const usage = toNumber(key?.usage) ?? toNumber(key?.usage_daily);
+    const resetCadence = { daily: '每日', weekly: '每周', monthly: '每月' }[String(key?.limit_reset || '').toLowerCase()] || '';
+    const resetCadenceEn = { daily: 'daily', weekly: 'weekly', monthly: 'monthly' }[String(key?.limit_reset || '').toLowerCase()] || 'key';
+
+    const windows = [];
+    if (limit !== null && limit > 0) {
+      windows.push(makeWindow({
+        id: 'keyLimit',
+        shortLabel: `${resetCadence}限额`,
+        shortLabelEn: `${resetCadenceEn} limit`,
+        label: `API Key 限额${resetCadence ? `（${resetCadence}重置）` : ''}`,
+        labelEn: `API key limit${resetCadenceEn !== 'key' ? ` (${resetCadenceEn} reset)` : ''}`,
+        remainingPercent: limitRemaining !== null ? ((limitRemaining / limit) * 100) : null,
+        used: usage ?? (limitRemaining !== null ? Math.max(0, limit - limitRemaining) : null),
+        remaining: limitRemaining,
+        total: limit,
+        unit: 'USD',
+      }));
+    }
+    const free = key?.free_model_daily_requests && typeof key.free_model_daily_requests === 'object' ? key.free_model_daily_requests : null;
+    const freeLimit = toNumber(free?.limit);
+    const freeUsed = toNumber(free?.used);
+    const freeRemaining = toNumber(free?.remaining) ?? (freeLimit !== null && freeUsed !== null ? Math.max(0, freeLimit - freeUsed) : null);
+    if (freeLimit !== null && freeLimit > 0) {
+      windows.push(makeWindow({
+        id: 'freeDaily',
+        shortLabel: '免费日额',
+        shortLabelEn: 'Free/day',
+        label: '免费模型每日请求',
+        labelEn: 'Free-model daily requests',
+        remainingPercent: freeRemaining !== null ? ((freeRemaining / freeLimit) * 100) : null,
+        used: freeUsed,
+        remaining: freeRemaining,
+        total: freeLimit,
+        unit: 'reqs',
+      }));
+    }
+
+    let balance = null;
+    if (key?.is_management_key === true || key?.is_provisioning_key === true) {
+      try {
+        const credits = await fetchJson(`${source.baseUrl}/credits`, { headers, signal, fetchImpl });
+        const d = credits?.data && typeof credits.data === 'object' ? credits.data : credits;
+        const total = toNumber(d?.total_credits);
+        const used = toNumber(d?.total_usage);
+        if (total !== null && used !== null) {
+          balance = {
+            amount: round2(Math.max(0, total - used)),
             currency: 'USD',
             parts: [
               { label: '总额', labelEn: 'Total', amount: round2(total) },
               { label: '已用', labelEn: 'Used', amount: round2(used) },
             ],
-          },
-          coverage: 'OpenRouter 账户点数',
-          coverageEn: 'OpenRouter account credits',
-          note: '余额来自 OpenRouter /api/v1/credits。单击胶囊立即刷新。',
-          noteEn: 'Credits from OpenRouter /api/v1/credits. Click chip to refresh.',
-          fetchedAt: now,
-        });
+          };
+        }
+      } catch (err) {
+        if (err?.quotaCode === 'caller_aborted' || signal?.aborted) throw err;
       }
-    } catch (err) {
-      if (err?.quotaCode === 'auth_failed') throw err;
     }
-
-    // 2. Fallback: /key (limit_remaining & usage)
-    const keyBody = await fetchJson(`${source.baseUrl}/key`, { headers, signal, fetchImpl });
-    const kd = keyBody?.data || keyBody;
-    const rem = toNumber(kd?.limit_remaining);
-    const lim = toNumber(kd?.limit);
-    const used = toNumber(kd?.usage) ?? 0;
-    if (rem !== null && lim !== null && lim > 0) {
-      const usedPct = round1(clampPct(((lim - rem) / lim) * 100));
-      return buildStatusSnapshot(this, {
-        status: 'ok',
-        kind: 'balance',
-        source: `${source.source} (key)`,
-        balance: {
-          amount: round2(rem),
-          currency: 'USD',
-          parts: [
-            { label: '限额', labelEn: 'Limit', amount: round2(lim) },
-            { label: '已用', labelEn: 'Used', amount: round2(used) },
-          ],
-        },
-        windows: [makeWindow({
-          id: 'plan',
-          shortLabel: '限额',
-          shortLabelEn: 'Key',
-          label: 'Key 限额',
-          labelEn: 'API key limit',
-          usedPercent: usedPct,
-          remainingPercent: round1(clampPct(100 - usedPct)),
-          used: round2(used),
-          remaining: round2(rem),
-          total: round2(lim),
-          unit: 'USD',
-        })],
-        coverage: 'OpenRouter API Key 限额',
-        coverageEn: 'OpenRouter API key limit',
-        fetchedAt: now,
-      });
+    if (!balance && limit !== null && limit > 0) {
+      balance = {
+        amount: round2(Math.max(0, limitRemaining ?? 0)),
+        currency: 'USD',
+        parts: [
+          { label: '限额', labelEn: 'Limit', amount: round2(limit) },
+          { label: '已用', labelEn: 'Used', amount: round2(usage ?? 0) },
+        ],
+      };
     }
-    throw quotaError('parse_error', 'OpenRouter returned no credits or key limit');
+    if (windows.length === 0 && !balance) {
+      // No spending limit and no credits endpoint for this key: report spend only.
+      windows.push(makeWindow({
+        id: 'unlimited',
+        shortLabel: '未设限额',
+        shortLabelEn: 'No limit',
+        label: 'API Key 未设置限额',
+        labelEn: 'API key has no spending limit',
+        usedPercent: 0,
+        used: usage,
+        total: null,
+        unit: 'USD',
+      }));
+    }
+    return buildStatusSnapshot(this, {
+      status: 'ok',
+      kind: balance ? 'balance' : 'plan',
+      source: source.source,
+      balance,
+      windows,
+      coverage: balance?.parts?.[0]?.label === '总额' ? 'OpenRouter 账户点数' : 'OpenRouter API Key 额度',
+      coverageEn: balance?.parts?.[0]?.label === '总额' ? 'OpenRouter account credits' : 'OpenRouter API key allowance',
+      note: balance?.parts?.[0]?.label === '总额'
+        ? '余额来自 OpenRouter /api/v1/credits（Management Key）。单击胶囊立即刷新。'
+        : '额度与用量来自 OpenRouter /api/v1/key。单击胶囊立即刷新。',
+      noteEn: balance?.parts?.[0]?.label === '总额'
+        ? 'Credits from OpenRouter /api/v1/credits (management key). Click chip to refresh.'
+        : 'Allowance and usage from OpenRouter /api/v1/key. Click chip to refresh.',
+      fetchedAt: now,
+    });
   },
 };
 
@@ -1774,13 +2219,49 @@ export const siliconflowAdapter = {
     };
   },
 
-  async fetch(runtime, source, { signal } = {}) {
+  async fetch(runtime, source, { signal, matchCtx } = {}) {
     const now = runtime.now ? runtime.now() : Date.now();
-    const body = await fetchJson(`${source.origin}/v1/user/info`, {
-      headers: { authorization: `Bearer ${source.token}` },
-      signal,
-      fetchImpl: runtime.fetchImpl,
-    });
+    let body;
+    try {
+      body = await fetchJson(`${source.origin}/v1/user/info`, {
+        headers: { authorization: `Bearer ${source.token}` },
+        signal,
+        fetchImpl: runtime.fetchImpl,
+      });
+    } catch (err) {
+      // SiliconFlow global (.com) deprecated /v1/user/info with HTTP 410 Gone (code 20092):
+      // degrade cleanly to local DSH telemetry instead of surfacing a cryptic network error.
+      if (err?.httpStatus === 410) {
+        let tel = null;
+        try { tel = await runtime.getProviderTelemetry?.(matchCtx?.providerId || 'siliconflow'); } catch {}
+        return buildStatusSnapshot(this, {
+          status: 'telemetry',
+          kind: 'telemetry',
+          source: source.source,
+          plan: { productName: 'SiliconFlow', version: '', level: '', validEnd: '', renewAt: '' },
+          coverage: `SiliconFlow (${source.origin})`,
+          coverageEn: `SiliconFlow (${source.origin})`,
+          statusMessage: 'SiliconFlow 该站点已下线 /v1/user/info 余额接口（HTTP 410），当前展示本机 DSH 实时统计用量',
+          statusMessageEn: 'SiliconFlow deprecated /v1/user/info on this host (HTTP 410); showing local DSH usage telemetry',
+          note: '该站点余额接口已下线，Token/速度由 DSH 本地实时统计（国内站 api.siliconflow.cn 仍可查询）。',
+          noteEn: 'Balance endpoint deprecated on this host; tokens & speed are tracked locally by DSH.',
+          telemetry: {
+            protocol: 'openai-completions',
+            protocolLabel: 'OpenAI Chat Completions',
+            baseHost: source.origin.replace(/^https?:\/\//, ''),
+            todayTokens: tel?.todayTokens ?? 0,
+            todayRequests: tel?.todayRequests ?? 0,
+            totalTokens: tel?.totalTokens ?? 0,
+            totalRequests: tel?.totalRequests ?? 0,
+            avgTps: tel?.avgTps ?? null,
+            avgTtftMs: tel?.avgTtftMs ?? null,
+            cacheHitPercent: tel?.cacheHitPercent ?? null,
+          },
+          fetchedAt: now,
+        });
+      }
+      throw err;
+    }
     const d = body?.data || {};
     const parsed = parseCurrency(d.totalBalance ?? d.balance, d.currency || source.currency || 'CNY');
     if (!parsed) throw quotaError('parse_error', 'SiliconFlow user/info missing balance');
@@ -1844,15 +2325,58 @@ export const opencodeAdapter = {
     const now = runtime.now ? runtime.now() : Date.now();
     const headers = { authorization: `Bearer ${source.token}` };
     const fetchImpl = runtime.fetchImpl;
+    const override = runtime.settings.providerOverrides?.[this.id] || {};
+    if (override.extra?.orgId) headers['x-opencode-org-id'] = String(override.extra.orgId).slice(0, 80);
     const windows = [];
 
-    // 1. Try console status meters (precise micro-cents)
-    try {
+    // 1. Official: /inference/go/v1/usage → rolling / weekly / monthly { status, percent, resetsAt }
+    const usageUrls = [
+      'https://opencode.ai/inference/go/v1/usage', // documented (current)
+      'https://opencode.ai/zen/go/v1/usage', // documented legacy alias, identical payload
+    ];
+    for (const url of usageUrls) {
+      try {
+        const pub = await fetchJson(url, { headers, signal, fetchImpl });
+        const u = pub?.usage;
+        for (const [k, id, sZh, sEn, lZh, lEn] of [
+          ['rolling', 'fiveHour', '5时', '5h', '滚动 5小时窗口', 'Rolling 5-hour window'],
+          ['weekly', 'weekly', '7天', '7d', '本周窗口', 'Weekly window'],
+          ['monthly', 'monthly', '月度', 'Mo', '月度窗口', 'Monthly window'],
+        ]) {
+          const w = u?.[k];
+          const pct = toNumber(w?.percent);
+          if (!w || pct === null || pct < 0) continue;
+          const exhausted = String(w.status || '').toLowerCase() === 'rate-limited';
+          windows.push(makeWindow({
+            id,
+            shortLabel: sZh,
+            shortLabelEn: sEn,
+            label: lZh,
+            labelEn: lEn,
+            usedPercent: exhausted ? 100 : pct,
+            resetsAt: w.resetsAt || null,
+          }));
+        }
+        if (windows.length > 0) break;
+      } catch (err) {
+        if (err?.quotaCode === 'caller_aborted' || signal?.aborted) throw err;
+        if (err?.httpStatus === 403) {
+          throw quotaError('auth_failed', '该 Key 没有 OpenCode Go 订阅（EntitlementError: OpenCode Go subscription required）');
+        }
+        if (err?.quotaCode === 'auth_failed') {
+          throw quotaError('auth_failed', 'OpenCode API Key 无效或已过期');
+        }
+        // A missing / renamed endpoint is not fatal: the next source is tried.
+      }
+    }
+
+    // 2. Last resort: the internal console status meters (undocumented, but exact to the micro-cent)
+    if (windows.length === 0) {
       const st = await fetchJson('https://opencode.ai/console/api/go/status', { headers, signal, fetchImpl });
       const meters = st?.access?.meters;
       if (meters && typeof meters === 'object') {
         for (const [k, id, sZh, sEn, lZh, lEn] of [
-          ['fiveHour', 'fiveHour', '5时', '5h', '5小时窗口', '5-hour window'],
+          ['fiveHour', 'fiveHour', '5时', '5h', '滚动 5小时窗口', 'Rolling 5-hour window'],
           ['week', 'weekly', '7天', '7d', '本周窗口', 'Weekly window'],
           ['month', 'monthly', '月度', 'Mo', '月度窗口', 'Monthly window'],
         ]) {
@@ -1878,32 +2402,6 @@ export const opencodeAdapter = {
           }
         }
       }
-    } catch (err) {
-      if (err?.quotaCode === 'auth_failed') throw err;
-    }
-
-    // 2. Fallback to public usage endpoint
-    if (windows.length === 0) {
-      const pub = await fetchJson('https://opencode.ai/zen/go/v1/usage', { headers, signal, fetchImpl });
-      const u = pub?.usage;
-      for (const [k, id, sZh, sEn, lZh, lEn] of [
-        ['rolling', 'fiveHour', '5时', '5h', '5小时窗口', '5-hour window'],
-        ['weekly', 'weekly', '7天', '7d', '本周窗口', 'Weekly window'],
-        ['monthly', 'monthly', '月度', 'Mo', '月度窗口', 'Monthly window'],
-      ]) {
-        const w = u?.[k];
-        const pct = toNumber(w?.percent);
-        if (pct === null || pct < 0) continue;
-        windows.push(makeWindow({
-          id,
-          shortLabel: sZh,
-          shortLabelEn: sEn,
-          label: lZh,
-          labelEn: lEn,
-          usedPercent: pct,
-          resetsAt: pct > 0 ? w.resetsAt : null,
-        }));
-      }
     }
 
     if (!windows.length) throw quotaError('parse_error', 'OpenCode Go returned no quota windows');
@@ -1913,10 +2411,10 @@ export const opencodeAdapter = {
       source: source.source,
       plan: { productName: 'OpenCode Go', version: '', level: '', validEnd: '', renewAt: '' },
       windows,
-      coverage: 'OpenCode Go 订阅池',
-      coverageEn: 'OpenCode Go subscription pool',
-      note: '数据来自 OpenCode Go 订阅额度接口。单击胶囊立即刷新。',
-      noteEn: 'Quota from OpenCode Go subscription endpoint. Click chip to refresh.',
+      coverage: 'OpenCode Go 订阅池（5 小时窗为月额度的滚动部分，周一 00:00 UTC 重置周额度）',
+      coverageEn: 'OpenCode Go subscription pool (rolling 5h window is part of the monthly allowance; weekly resets Monday 00:00 UTC)',
+      note: '数据来自 OpenCode Go 官方用量接口 /inference/go/v1/usage。单击胶囊立即刷新。',
+      noteEn: 'Quota from the documented OpenCode Go endpoint /inference/go/v1/usage. Click chip to refresh.',
       fetchedAt: now,
     });
   },
@@ -1963,54 +2461,120 @@ export const stepfunAdapter = {
     };
   },
 
-  async fetch(runtime, source, { signal } = {}) {
+  async fetch(runtime, source, { signal, matchCtx } = {}) {
     const now = runtime.now ? runtime.now() : Date.now();
-    const body = await fetchJson(`${source.baseUrl}/step_plan/v1/usage`, {
-      headers: { authorization: `Bearer ${source.token}` },
-      signal,
-      fetchImpl: runtime.fetchImpl,
-    });
-    const buckets = (Array.isArray(body?.quota?.credit_buckets) ? body.quota.credit_buckets : [])
-      .filter((b) => b && toNumber(b.total) > 0 && toNumber(b.remaining) >= 0);
-    if (!buckets.length) {
-      return buildStatusSnapshot(this, {
-        status: 'unconfigured',
-        kind: 'plan',
-        statusMessage: '当前 StepFun 账号未检测到在订 Step Plan 额度桶',
-        statusMessageEn: 'No active StepFun Step Plan bucket found',
-        source: source.source,
-        fetchedAt: now,
+    const headers = { authorization: `Bearer ${source.token}` };
+    const fetchImpl = runtime.fetchImpl;
+    const body = await fetchJson(`${source.baseUrl}/step_plan/v1/usage`, { headers, signal, fetchImpl });
+    const quota = body?.quota && typeof body.quota === 'object' ? body.quota : {};
+    const windows = [];
+
+    // Rate-limit windows, when the plan reports them (used_percent, or total + remaining).
+    (Array.isArray(quota.windows) ? quota.windows : []).forEach((w, index) => {
+      if (!w || typeof w !== 'object') return;
+      const pct = toNumber(w.used_percent);
+      const total = toNumber(w.total);
+      const remaining = toNumber(w.remaining);
+      if (pct === null && !(total > 0 && remaining !== null)) return;
+      const name = String(w.type || w.window || w.name || `window_${index + 1}`).slice(0, 24);
+      const window = makeWindow({
+        id: `win_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || index + 1}`,
+        shortLabel: name.slice(0, 8),
+        shortLabelEn: name.slice(0, 8),
+        label: `${name} 窗口`,
+        labelEn: `${name} window`,
+        usedPercent: pct,
+        used: total !== null && remaining !== null ? Math.max(0, total - remaining) : null,
+        remaining,
+        total,
+        unit: 'credits',
+        resetsAt: w.resets_at_ms ?? null,
       });
-    }
-    const pick = buckets.find((b) => b.type === 'subscription') || buckets[0];
-    const total = toNumber(pick.total);
-    const remaining = toNumber(pick.remaining);
-    const used = Math.max(0, total - remaining);
-    const usedPct = toNumber(pick.used_percent) ?? round1(clampPct((used / total) * 100));
-    const expMs = normalizeResetMs(body?.plan?.subscription?.expires_at_ms);
-    const validEnd = typeof expMs === 'number' ? new Date(expMs).toISOString().slice(0, 10) : '';
-    return buildStatusSnapshot(this, {
-      status: 'ok',
-      kind: 'plan',
-      source: source.source,
-      plan: { productName: body?.plan?.name || 'StepFun Step Plan', version: '', level: '', validEnd, renewAt: '' },
-      windows: [makeWindow({
-        id: 'monthly',
-        shortLabel: '月度',
-        shortLabelEn: 'Mo',
-        label: '月度 Credit 池',
-        labelEn: 'Monthly credit pool',
-        usedPercent: usedPct,
+      if (window) windows.push(window);
+    });
+
+    // Credit buckets: the subscription pool plus any 加油包 (top-up packs with their own expiry).
+    // Credit amounts are integer strings; 1 CNY = 1,000,000 credits.
+    (Array.isArray(quota.credit_buckets) ? quota.credit_buckets : []).forEach((bucket, index) => {
+      if (!bucket || typeof bucket !== 'object') return;
+      const total = toNumber(bucket.total);
+      const remaining = toNumber(bucket.remaining);
+      if (!(total > 0) || remaining === null || remaining < 0) return;
+      const subscription = bucket.type === 'subscription';
+      const used = Math.max(0, total - remaining);
+      windows.push(makeWindow({
+        id: subscription ? 'monthly' : `addon_${index + 1}`,
+        shortLabel: subscription ? '月度' : '加油包',
+        shortLabelEn: subscription ? 'Mo' : 'Add-on',
+        label: subscription ? '月度 Credit 池' : `加油包 ${index + 1}`,
+        labelEn: subscription ? 'Monthly credit pool' : `Top-up pack ${index + 1}`,
+        usedPercent: toNumber(bucket.used_percent) ?? round1(clampPct((used / total) * 100)),
         used,
         remaining,
         total,
         unit: 'credits',
-        resetsAt: pick.resets_at_ms ?? null,
-      })],
-      coverage: 'StepFun Step Plan 全部模型',
-      coverageEn: 'All StepFun Step Plan models',
-      note: '数据来自 StepFun /step_plan/v1/usage。单击胶囊立即刷新。',
-      noteEn: 'Quota from StepFun /step_plan/v1/usage. Click chip to refresh.',
+        resetsAt: subscription ? (bucket.resets_at_ms ?? null) : (bucket.expires_at_ms ?? null),
+        expires: !subscription,
+      }));
+    });
+
+    if (windows.length > 0) {
+      const expMs = normalizeResetMs(body?.plan?.subscription?.expires_at_ms);
+      const validEnd = typeof expMs === 'number' ? new Date(expMs).toISOString().slice(0, 10) : '';
+      return buildStatusSnapshot(this, {
+        status: 'ok',
+        kind: 'plan',
+        source: source.source,
+        plan: { productName: body?.plan?.name || 'StepFun Step Plan', tier: 'plan', tierLabel: 'Plan', version: '', level: 'plan', validEnd, renewAt: '' },
+        windows,
+        coverage: 'StepFun Step Plan 全部模型',
+        coverageEn: 'All StepFun Step Plan models',
+        note: '数据来自 StepFun /step_plan/v1/usage（1 元 = 1,000,000 Credit）。单击胶囊立即刷新。',
+        noteEn: 'Quota from StepFun /step_plan/v1/usage (1 CNY = 1,000,000 credits). Click chip to refresh.',
+        fetchedAt: now,
+      });
+    }
+
+    // No Step Plan on this key: fall back to the pay-as-you-go account balance.
+    try {
+      const acct = await fetchJson(`${source.baseUrl}/v1/accounts`, { headers, signal, fetchImpl });
+      const a = acct?.data && typeof acct.data === 'object' && !Array.isArray(acct.data) ? acct.data : acct;
+      const cash = toNumber(a?.total_cash_balance ?? a?.cash_balance);
+      const voucher = toNumber(a?.total_voucher_balance ?? a?.voucher_balance);
+      const amount = toNumber(a?.balance) ?? ((cash !== null || voucher !== null) ? round2((cash ?? 0) + (voucher ?? 0)) : null);
+      if (amount !== null) {
+        const parts = [
+          cash !== null ? { label: '现金余额', labelEn: 'Cash', amount: round2(cash) } : null,
+          voucher !== null ? { label: '代金券', labelEn: 'Vouchers', amount: round2(voucher) } : null,
+        ].filter(Boolean);
+        return buildStatusSnapshot(this, {
+          status: 'ok',
+          kind: 'balance',
+          source: source.source,
+          plan: { productName: 'StepFun 按量付费', tier: 'payg', tierLabel: 'PAYG', version: '', level: 'payg', validEnd: '', renewAt: '' },
+          balance: { amount: round2(amount), currency: 'CNY', note: 'PAYG', parts },
+          coverage: 'StepFun 按量付费钱包余额（Step Plan 套餐窗口需订阅 Key）',
+          coverageEn: 'StepFun pay-as-you-go wallet (Step Plan windows need a subscription key)',
+          note: '该 Key 未订阅 Step Plan，显示的是按量付费账户余额（/v1/accounts）。单击胶囊立即刷新。',
+          noteEn: 'No Step Plan on this key; showing the pay-as-you-go account balance (/v1/accounts). Click chip to refresh.',
+          fetchedAt: now,
+        });
+      }
+    } catch (err) {
+      if (err?.quotaCode === 'caller_aborted' || signal?.aborted) throw err;
+    }
+    return buildStatusSnapshot(this, {
+      status: 'telemetry',
+      kind: 'telemetry',
+      source: source.source,
+      plan: { productName: 'StepFun API Key', version: '', level: '', validEnd: '', renewAt: '' },
+      coverage: 'StepFun（未订阅 Step Plan）',
+      coverageEn: 'StepFun (no Step Plan)',
+      statusMessage: '当前 StepFun Key 未订阅 Step Plan，且未能读取按量余额；当前展示本机 DSH 实时用量',
+      statusMessageEn: 'This StepFun key has no Step Plan and the pay-as-you-go balance was unavailable; showing local DSH usage telemetry',
+      note: '订阅 Step Plan 后即可显示月度 Credit 池与加油包。',
+      noteEn: 'Subscribe to Step Plan to see the monthly credit pool and top-up packs.',
+      telemetry: await localTelemetry(runtime, matchCtx?.providerId || 'stepfun', 'openai-completions', 'OpenAI Chat Completions', 'api.stepfun.com'),
       fetchedAt: now,
     });
   },
@@ -2105,6 +2669,11 @@ export const ollamaCloudAdapter = {
       }));
     }
 
+    // Purchased usage credits are spent after the included allowance; show them next to the plan windows.
+    const purchasedUsd = toNumber(pur?.balance_usd);
+    const purchasedBalance = purchasedUsd !== null && purchasedUsd >= 0
+      ? { amount: round2(purchasedUsd), currency: 'USD', note: '已购买 credits / purchased' }
+      : null;
     if (windows.length > 0) {
       return buildStatusSnapshot(this, {
         status: 'ok',
@@ -2112,6 +2681,7 @@ export const ollamaCloudAdapter = {
         source: source.source,
         plan: { productName: 'Ollama Cloud', version: '', level: '', validEnd: '', renewAt: '' },
         windows,
+        balance: purchasedBalance,
         coverage: 'Ollama Cloud 全部模型',
         coverageEn: 'All Ollama Cloud models',
         note: '数据来自 Ollama Cloud /api/balance。单击胶囊立即刷新。',

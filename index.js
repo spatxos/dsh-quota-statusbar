@@ -10,21 +10,77 @@
  *     `dsh-app://app` and Web browser deployments)
  *  4. Agent tool `quota_statusbar` sharing the exact same Host service methods
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { PLUGIN_ID, SettingsStore } from './src/host/settings.js';
 import { ZCodeCredentialReader } from './src/host/zcode-decrypt.js';
 import { QuotaRegistryService } from './src/host/adapters/registry.js';
 import { canonicalDshProviderId } from './src/host/adapters/dsh-dynamic.js';
 import { SessionAnalyticsService } from './src/host/analytics.js';
+import { IssueReporter, ISSUE_REPORT_DIR_NAME } from './src/host/issue-report.js';
+import { createLiveSpeedTracker, STALL_MS as LIVE_SPEED_STALL_MS } from './src/host/live-speed.js';
 
 export const name = PLUGIN_ID;
 
 const API_PREFIX = '/quota-statusbar/api';
 const MAX_BODY_BYTES = 64 * 1024;
 const CRED_REF_RE = /^[A-Z][A-Z0-9_]{2,95}$/;
+const PLUGIN_VERSION = (() => {
+  try {
+    return String(JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || '');
+  } catch {
+    return '';
+  }
+})();
+
+/** Non-secret environment facts printed in the header of an issue report. */
+function collectReportEnv(ctx) {
+  let dshVersion = '';
+  // The Desktop host exports DSH_CLIENT_VERSION to plugins; when it is absent, fall back to the
+  // `@deepseek-ai/dsh` manifest next to the running executable (or $DSH_INSTALL_DIR).
+  const clientVersion = String(process.env.DSH_CLIENT_VERSION || '').trim();
+  if (/^\d+\.\d+\.\d+/.test(clientVersion)) dshVersion = clientVersion;
+  const manifests = [];
+  if (process.env.DSH_INSTALL_DIR) manifests.push(path.join(String(process.env.DSH_INSTALL_DIR), 'package.json'));
+  for (const executable of [process.env.DSH_NODE_EXECUTABLE, process.execPath].filter(Boolean)) {
+    const resources = path.join(path.dirname(String(executable)), 'resources', 'app.asar');
+    manifests.push(path.join(resources, 'dsh', 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), path.join(resources, 'package.json'));
+  }
+  for (const manifestPath of manifests) {
+    if (dshVersion) break;
+    try {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      if (typeof manifest?.name === 'string' && manifest.name.startsWith('@deepseek-ai/dsh') && typeof manifest.version === 'string') {
+        dshVersion = manifest.version.trim();
+      }
+    } catch {}
+  }
+  if (!dshVersion) {
+    for (const pick of [() => ctx?.app?.version, () => ctx?.pkg?.version, () => ctx?.version]) {
+      try {
+        const v = pick();
+        if (typeof v === 'string' && v.trim()) {
+          dshVersion = v.trim();
+          break;
+        }
+      } catch {}
+    }
+  }
+  return {
+    dshVersion,
+    nodeVersion: process.versions.node || '',
+    electronVersion: process.versions.electron || '',
+    platform: process.platform || '',
+    arch: process.arch || '',
+    dshProfile: String(process.env.DSH_PROFILE || ''),
+  };
+}
 
 const DATA_AFFECTING_SETTINGS_KEYS = new Set([
   'autoFollowModel',
   'pinnedAdapterId',
+  'proxyUrl',
+  'proxyBypass',
   'zcodeCredentialsFallback',
   'localCliAutoDiscovery',
   'disabledAdapters',
@@ -155,7 +211,10 @@ function formatSnapshotText(res) {
   const snap = res?.snapshot;
   if (!snap) return 'No quota snapshot available.';
   const lines = [];
-  const tierTag = snap.plan?.tierLabel ? ` [${snap.plan.tierLabel}]` : '';
+  // The tier is only appended when the plan title does not already spell it out.
+  const tierTag = snap.plan?.tierLabel && !String(snap.plan?.productName || '').includes(snap.plan.tierLabel)
+    ? ` [${snap.plan.tierLabel}]`
+    : '';
   const planHead = snap.plan?.productName
     ? `${snap.plan.productName}${tierTag}${snap.plan.version ? ` · ${snap.plan.version}` : ''}${snap.plan.validEnd ? ` · valid until ${snap.plan.validEnd}` : ''}`
     : `${snap.adapterName}${tierTag}`;
@@ -187,6 +246,9 @@ function formatSnapshotText(res) {
   }
   if (snap.status !== 'ok' && snap.statusMessage) {
     lines.push(`Detail: ${snap.statusMessage}`);
+  }
+  if (snap.issueReport?.path) {
+    lines.push(`Issue report (redacted, copy-paste ready): ${snap.issueReport.path}`);
   }
   if (snap.source && snap.source !== 'none') {
     lines.push(`Source: ${snap.source}`);
@@ -373,9 +435,17 @@ export function apply(ctx, config = {}) {
     logger,
   });
 
+  // A redacted, copy-paste-ready issue report is written here whenever a quota fetch fails
+  const issueReporter = new IssueReporter({
+    dir: path.join(settingsStore.dataDir, ISSUE_REPORT_DIR_NAME),
+    pluginVersion: PLUGIN_VERSION,
+    env: collectReportEnv(ctx),
+  });
+
   const registry = new QuotaRegistryService({
     settingsStore,
     zcodeReader,
+    issueReporter,
     resolveCredential,
     describeCredential,
     getDeepSeekAccountBalance,
@@ -401,10 +471,106 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  /* -------------------------------------------------------------------------
+   * Live generation speed.
+   *
+   * Token counts for a model step only exist once the step finishes, so a speed
+   * derived from finished steps never moves while the model is generating. The
+   * host publishes `agent/assistant-stream` frames while an attempt is in
+   * flight (one per streamed chunk, each with a host timestamp); folding them
+   * into a 2-second sliding window yields an instantaneous estimate. It is
+   * pushed to the UI over SSE (plain JSON when `stream` is absent).
+   * ------------------------------------------------------------------------- */
+  const liveSpeed = createLiveSpeedTracker();
+  /** SSE subscribers: { sessionId, write(key, payload), last, timer } */
+  const speedWatchers = new Set();
+  /** Sessions whose finished attempt still awaits a committed token count. */
+  const pendingCalibration = new Map();
+  let stepUsageReader = null;
+
+  const listenGlobally = (event, listener) => {
+    for (const args of [[event, listener, { global: true }], [event, listener]]) {
+      try {
+        const off = ctx.on(...args);
+        return typeof off === 'function' ? off : () => {};
+      } catch {}
+    }
+    return () => {};
+  };
+
+  // The exact token count of each finished step arrives as a committed event. Read it
+  // through the session-projection registry (driven by committed events) rather than
+  // by subscribing to the raw event stream.
+  ctx.inject(['sessionProjections'], async (projectionCtx) => {
+    try {
+      const handle = await projectionCtx.sessionProjections.register({
+        key: 'quotaStatusbar.stepUsage',
+        stateVersion: 1,
+        stateSchema: { parse: (value) => value },
+        init: () => ({ seq: -1, turn: null, step: null, outputTokens: null }),
+        apply: (state, event) => {
+          if (!event || event.type !== 'assistant/message') return state;
+          const data = event.data || {};
+          const tokens = data.usage && typeof data.usage.outputTokens === 'number' ? data.usage.outputTokens : null;
+          return { seq: event.seq ?? -1, turn: data.turn ?? null, step: data.step ?? null, outputTokens: tokens };
+        },
+      });
+      stepUsageReader = (session) => handle.stateOf(session);
+    } catch (err) {
+      logger?.warn?.('dsh-quota-statusbar: live speed calibration unavailable: %s', err?.message || err);
+    }
+  });
+
+  const resolveCalibration = (sessionId) => {
+    if (!stepUsageReader || !pendingCalibration.has(sessionId)) return;
+    try {
+      const latest = stepUsageReader(pendingCalibration.get(sessionId));
+      if (latest) liveSpeed.settle(sessionId, latest);
+    } catch {}
+    if (!liveSpeed.pendingOf(sessionId)) pendingCalibration.delete(sessionId);
+  };
+
+  const speedSnapshot = (sessionId) => ({
+    ok: true,
+    sessionId,
+    ...liveSpeed.read(sessionId),
+  });
+
+  listenGlobally('agent/assistant-stream', ({ agent, frame } = {}) => {
+    const session = agent?.session;
+    const sessionId = session?.id;
+    if (!sessionId || !frame || typeof frame !== 'object') return;
+    liveSpeed.onFrame(sessionId, frame);
+    if (frame.type === 'start') pendingCalibration.delete(sessionId);
+    if (frame.type === 'end' && frame.outcome && frame.outcome.kind === 'committed') {
+      pendingCalibration.set(sessionId, session);
+      resolveCalibration(sessionId);
+    }
+  });
+  listenGlobally('agent/disposed', ({ agent } = {}) => {
+    const sessionId = agent?.session?.id;
+    if (!sessionId) return;
+    liveSpeed.forget(sessionId);
+    pendingCalibration.delete(sessionId);
+  });
+
   // Shared Host operations (called by both HTTP UI routes and the Agent tool)
   const service = {
     registerAdapter: (adapter) => registry.registerAdapter(adapter),
     reloadDropinAdapters: () => registry.reloadDropinAdapters(),
+    listIssueReports: () => ({
+      dir: issueReporter.dir,
+      enabled: settingsStore.get().issueReportEnabled !== false,
+      reports: issueReporter.list(),
+    }),
+    readIssueReport(name) {
+      const content = issueReporter.read(name);
+      if (content == null) {
+        throw Object.assign(new Error('Issue report not found'), { statusCode: 404 });
+      }
+      return { fileName: path.basename(String(name || '')), path: path.join(issueReporter.dir, path.basename(String(name || ''))), content };
+    },
+    clearIssueReports: () => ({ removed: issueReporter.clear() }),
     getSettings: () => settingsStore.get(),
     async updateSettings(patch) {
       const next = await settingsStore.update(patch);
@@ -513,6 +679,50 @@ export function apply(ctx, config = {}) {
           const method = String(req.method || 'GET').toUpperCase();
           checkSameOriginRequest(req, method);
 
+          if (method === 'GET' && subPath === '/live-speed') {
+            const sessionId = parsed.searchParams.get('sessionId') || '';
+            if (parsed.searchParams.get('stream') !== '1') {
+              resolveCalibration(sessionId);
+              sendJson(res, 200, speedSnapshot(sessionId));
+              return;
+            }
+            if (!sessionId) {
+              sendJson(res, 400, { ok: false, error: 'sessionId is required' });
+              return;
+            }
+            // Server-sent events: one push whenever the estimate changes, at most 4× per second.
+            res.writeHead(200, {
+              'content-type': 'text/event-stream; charset=utf-8',
+              'cache-control': 'no-cache, no-transform',
+              connection: 'keep-alive',
+              'x-accel-buffering': 'no',
+            });
+            const watcher = { sessionId, last: '', timer: null };
+            const push = (force) => {
+              const snap = speedSnapshot(sessionId);
+              const key = JSON.stringify([snap.live, snap.tps === null ? null : Math.round(snap.tps), snap.phase, snap.stalled]);
+              if (!force && key === watcher.last) return;
+              watcher.last = key;
+              res.write(`data: ${JSON.stringify(snap)}\n\n`);
+            };
+            push(true);
+            watcher.timer = setInterval(() => {
+              resolveCalibration(sessionId);
+              push(false);
+            }, 250);
+            speedWatchers.add(watcher);
+            const cleanup = () => {
+              if (watcher.timer !== null) clearInterval(watcher.timer);
+              watcher.timer = null;
+              speedWatchers.delete(watcher);
+            };
+            req.once('close', cleanup);
+            req.once('aborted', cleanup);
+            res.once('close', cleanup);
+            res.once('error', cleanup);
+            return;
+          }
+
           if (method === 'GET' && subPath === '/quota') {
             const provider = parsed.searchParams.get('provider') || '';
             const model = parsed.searchParams.get('model') || '';
@@ -570,6 +780,21 @@ export function apply(ctx, config = {}) {
             return;
           }
 
+          if (method === 'GET' && subPath === '/issue-reports') {
+            sendJson(res, 200, { ok: true, ...service.listIssueReports() });
+            return;
+          }
+
+          if (method === 'GET' && subPath === '/issue-report') {
+            sendJson(res, 200, { ok: true, ...service.readIssueReport(parsed.searchParams.get('name') || '') });
+            return;
+          }
+
+          if (method === 'POST' && subPath === '/issue-reports/clear') {
+            sendJson(res, 200, { ok: true, ...service.clearIssueReports() });
+            return;
+          }
+
           if (method === 'GET' && subPath === '/settings') {
             sendJson(res, 200, { ok: true, settings: service.getSettings(), defaultModel: getDefaultModel() });
             return;
@@ -613,7 +838,7 @@ export function apply(ctx, config = {}) {
   ctx.inject(['tools'], (toolCtx) => {
     toolCtx.effect(() => toolCtx.tools.register({
       name: 'quota_statusbar',
-      description: 'Inspect or refresh live AI plan quota / remaining allowance (ZCode/BigModel, DeepSeek, OpenRouter, SiliconFlow, OpenCode, StepFun, Ollama Cloud, Codex, Claude, MiniMax, Kimi, Copilot, Gemini, Grok, all 42 DSH providers & custom relays), query session speed/token/tool analytics, list registered adapters, or read/update display settings.',
+      description: 'Inspect or refresh live AI plan quota / remaining allowance (ZCode/BigModel, DeepSeek, OpenRouter, SiliconFlow, OpenCode, StepFun, Ollama Cloud, Codex, Claude, MiniMax, Kimi, Copilot, Gemini, Grok, all 42 DSH providers & custom relays), query session speed/token/tool analytics, list registered adapters, read/update display settings, or list/read the redacted issue reports written when a quota fetch fails.',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -621,12 +846,13 @@ export function apply(ctx, config = {}) {
         properties: {
           action: {
             type: 'string',
-            enum: ['get_quota', 'refresh', 'list_adapters', 'reload_adapters', 'get_settings', 'update_settings', 'get_analytics'],
+            enum: ['get_quota', 'refresh', 'list_adapters', 'reload_adapters', 'get_settings', 'update_settings', 'get_analytics', 'list_issue_reports', 'read_issue_report'],
             description: 'Operation to run.',
           },
           provider: { type: 'string', description: 'Optional provider id for model-based routing (defaults to active default model).' },
           model: { type: 'string', description: 'Optional model id for model-based routing.' },
           adapterId: { type: 'string', description: 'Optional explicit adapter id (e.g. zcode-bigmodel, deepseek, openrouter, codex, claude, minimax, kimi, copilot).' },
+          name: { type: 'string', description: 'Issue report file name for action=read_issue_report (defaults to the newest report).' },
           scope: { type: 'string', enum: ['recent', 'session', 'project', 'all'], description: 'Analytics scope for action=get_analytics.' },
           range: { type: 'string', enum: ['recent', 'today', '7d', 'month', 'all'], description: 'Analytics time range for action=get_analytics.' },
           patch: { type: 'object', description: 'Display settings fields to update when action=update_settings (security-sensitive endpoint/adapter/discovery fields are restricted to UI).' },
@@ -693,6 +919,22 @@ export function apply(ctx, config = {}) {
           }
           const settings = await service.updateSettings(rawPatch);
           return { ok: true, summary: 'Updated dsh-quota-statusbar settings.', data: toLosslessJson(settings) };
+        }
+        if (action === 'list_issue_reports') {
+          const data = await service.listIssueReports();
+          const lines = data.reports.map((r) => `- ${r.fileName} → ${r.path}`);
+          return {
+            ok: true,
+            summary: `Issue reports (${data.reports.length})${data.enabled ? '' : ' [reporting disabled]'} in ${data.dir}${lines.length ? `\n${lines.join('\n')}` : ''}`,
+            data: toLosslessJson(data),
+          };
+        }
+        if (action === 'read_issue_report') {
+          const listing = await service.listIssueReports();
+          const name = String(args.name || (listing.reports[0] && listing.reports[0].fileName) || '');
+          if (!name) return { ok: false, summary: 'No issue report has been written yet.' };
+          const data = await service.readIssueReport(name);
+          return { ok: true, summary: data.content, data: toLosslessJson(data) };
         }
         if (action === 'get_analytics') {
           const sessionId = exec?.agent?.session?.id ? String(exec.agent.session.id) : '';

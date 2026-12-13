@@ -596,6 +596,10 @@ test('All 42 DSH Third-Party Providers and all 4 Custom Model API protocols are 
       if (url === 'http://127.0.0.1:8317/quota/credentials') {
         return jsonRes({ items: [{ provider: 'codex', windows: [{ window: '5h', used_percent: 18 }] }] });
       }
+      if (url === 'https://openrouter.ai/api/v1/key') {
+        // A management key: /credits is only available to management keys
+        return jsonRes({ data: { label: 'sk-or-v1-…', limit: null, limit_remaining: null, limit_reset: null, usage: 12.25, is_free_tier: false, is_management_key: true } });
+      }
       if (url === 'https://openrouter.ai/api/v1/credits') {
         return jsonRes({ data: { total_credits: 50, total_usage: 12.25 } });
       }
@@ -903,6 +907,46 @@ test('Host apply() enforces credential allowlist, lossless JSON tool output, and
       { writeHead(code) { statusCode = code; }, end() {} },
     );
     assert.equal(statusCode, 415);
+
+    // Issue-report routes: list / read / clear, and unsafe file names are never readable
+    const callJson = async (req) => {
+      let code = 0;
+      let body = '';
+      await registeredRoute.handler(
+        { on(event, cb) { if (event === 'end') setImmediate(cb); }, ...req },
+        { writeHead(c) { code = c; }, end(b) { body = String(b || ''); } },
+      );
+      return { code, json: body ? JSON.parse(body) : null };
+    };
+    const reportsDir = path.join(dir, 'storages', 'dsh-quota-statusbar', 'issue-reports');
+    await fs.mkdir(reportsDir, { recursive: true });
+    const reportName = '2026-12-13_210838_siliconflow_parse_error_ab12cd.md';
+    await fs.writeFile(path.join(reportsDir, reportName), '# report body', 'utf8');
+
+    let api = await callJson({ method: 'GET', url: '/quota-statusbar/api/issue-reports', headers: {} });
+    assert.equal(api.code, 200);
+    assert.equal(api.json.enabled, true);
+    assert.deepEqual(api.json.reports.map((r) => r.fileName), [reportName]);
+
+    api = await callJson({ method: 'GET', url: `/quota-statusbar/api/issue-report?name=${encodeURIComponent(reportName)}`, headers: {} });
+    assert.equal(api.code, 200);
+    assert.equal(api.json.content, '# report body');
+
+    for (const bad of ['../settings.json', '..%2Fsettings.json', 'settings.json', '.hidden.md', 'missing.md']) {
+      api = await callJson({ method: 'GET', url: `/quota-statusbar/api/issue-report?name=${bad}`, headers: {} });
+      assert.ok([400, 403, 404].includes(api.code), `${bad} must not be readable (got ${api.code})`);
+      assert.equal(api.json && api.json.content, undefined);
+    }
+
+    // The Agent tool hands a report to the user verbatim (newest first when no name is given)
+    const toolRead = await registeredTool.execute({ action: 'read_issue_report' }, {});
+    assert.equal(toolRead.ok, true);
+    assert.equal(toolRead.summary, '# report body');
+
+    api = await callJson({ method: 'POST', url: '/quota-statusbar/api/issue-reports/clear', headers: { 'content-type': 'application/json' } });
+    assert.equal(api.code, 200);
+    assert.equal(api.json.removed, 1);
+    assert.equal((await registeredTool.execute({ action: 'read_issue_report' }, {})).ok, false);
   } finally {
     if (prevDshHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = prevDshHome;

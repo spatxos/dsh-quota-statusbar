@@ -35,6 +35,15 @@ window.__ModuleLoader__.load({
       'chip.connected': '已连接',
       'chip.authFailed': '鉴权失败',
       'chip.error': '查询失败',
+      'pop.issueLog': '诊断日志（可直接作为 Issue 正文）',
+      'pop.issueLogHint': '额度查询出错时自动生成，凭据与账号标识已脱敏；粘贴到插件仓库即可反馈问题。',
+      'pop.copyReport': '复制报告',
+      'pop.copyPath': '复制路径',
+      'pop.copied': '已复制',
+      'pop.copyFailed': '复制失败，请手动复制',
+      'pop.issueOccurrences': '同类错误已累计 {n} 次',
+      'sec.issueReport': '额度查询出错时生成诊断日志',
+      'sec.issueReportHint': '在插件数据目录的 issue-reports 文件夹生成可直接开 Issue 的 Markdown（自动脱敏）；额度卡片会标明文件位置。',
       'chip.ariaPrefix': '当前套餐额度，点击立即刷新，悬停查看详情：',
       'pop.planTitle': '套餐额度',
       'pop.balanceTitle': '账号余额',
@@ -165,9 +174,14 @@ window.__ModuleLoader__.load({
       'sec.displayMode': '用量 / 余量显示口径',
       'sec.displayModeHint': '一键切换显示「已用%」、「剩余%」或「双显」；颜色预警始终按实际已用压力判定。',
       'sec.speedMode': 'Token 生成速度口径',
-      'sec.speedModeHint': '「最近单次」展示最近一次完成回复的实时速度（随每次回答变化）；「会话均速」展示当前会话累计平均速度。',
+      'sec.speedModeHint': '生成过程中先显示实时估算（带 ≈，按流式字符速率折算），每步完成后切回精确值；「最近单次」取最近一步的速度，「会话均速」取当前会话累计平均。',
       'speed.latest': '最近单次',
       'speed.average': '会话均速',
+      'speed.live': '实时估算',
+      'speed.thinking': '思考中',
+      'speed.tool': '正在生成工具调用',
+      'speed.waiting': '等待输出',
+      'speed.stalled': '输出暂停',
       'sec.statusbarEnabled': '显示底部综合状态栏',
       'sec.statusbarEnabledHint': '在输入框下方显示可点击的速度、用量、工具短胶囊，点击各项展开交互明细弹窗。',
       'sec.turnRateLine': '每轮回答末尾显示速率与费用小结行',
@@ -185,6 +199,10 @@ window.__ModuleLoader__.load({
       'preset.compact': '精简速率+余量',
       'preset.perf': '经典性能行',
       'sec.refreshInterval': '后台缓存周期',
+      'sec.proxyUrl': '可选 HTTP 代理（用于海外额度接口）',
+      'sec.proxyUrlHint': '留空直连（自动读取系统 HTTPS_PROXY）；如 Codex/Claude/OpenRouter 无法直连可填 http://127.0.0.1:10808。',
+      'sec.proxyBypass': '代理直连（绕过）域名',
+      'sec.proxyBypassHint': '逗号分隔的域名后缀，命中的域名不经代理直接访问（国内站点默认直连，另自动合并系统 NO_PROXY）。留空则全部走代理。',
       'interval.60': '1 分钟',
       'interval.180': '3 分钟',
       'interval.300': '5 分钟',
@@ -267,6 +285,15 @@ window.__ModuleLoader__.load({
       'chip.connected': 'Connected',
       'chip.authFailed': 'Auth error',
       'chip.error': 'Unavailable',
+      'pop.issueLog': 'Diagnostic log (ready to paste into an issue)',
+      'pop.issueLogHint': 'Written automatically when a quota fetch fails; credentials and account identifiers are redacted. Paste it into the plugin repository to report the problem.',
+      'pop.copyReport': 'Copy report',
+      'pop.copyPath': 'Copy path',
+      'pop.copied': 'Copied',
+      'pop.copyFailed': 'Copy failed — please copy manually',
+      'pop.issueOccurrences': 'Same error seen {n} times',
+      'sec.issueReport': 'Write a diagnostic log when a quota fetch fails',
+      'sec.issueReportHint': 'Writes a redacted, issue-ready Markdown file under issue-reports in the plugin data folder; the quota card shows its location.',
       'chip.ariaPrefix': 'Active plan quota (click to refresh, hover for details): ',
       'pop.planTitle': 'Plan quota',
       'pop.balanceTitle': 'Account balance',
@@ -395,9 +422,14 @@ window.__ModuleLoader__.load({
       'sec.displayMode': 'Quota reading mode',
       'sec.displayModeHint': 'Toggle between used %, remaining %, or both. Severity colors always track actual usage pressure.',
       'sec.speedMode': 'Token speed mode',
-      'sec.speedModeHint': '"Latest" shows the most recent completed reply speed; "Session avg" shows cumulative session average.',
+      'sec.speedModeHint': 'While a step is streaming a live estimate is shown (marked ≈, derived from streamed characters); the exact value replaces it once the step finishes. "Latest" is the most recent step, "Session avg" the cumulative session average.',
       'speed.latest': 'Latest',
       'speed.average': 'Session avg',
+      'speed.live': 'Live estimate',
+      'speed.thinking': 'Thinking',
+      'speed.tool': 'Writing a tool call',
+      'speed.waiting': 'Waiting for output',
+      'speed.stalled': 'Output paused',
       'sec.statusbarEnabled': 'Show bottom status bar',
       'sec.statusbarEnabledHint': 'Show clickable Speed, Token, and Tool pills below the composer.',
       'sec.turnRateLine': 'Show per-turn rate & cost footer line',
@@ -415,6 +447,10 @@ window.__ModuleLoader__.load({
       'preset.compact': 'Compact speed + left',
       'preset.perf': 'Classic stats',
       'sec.refreshInterval': 'Background cache TTL',
+      'sec.proxyUrl': 'Optional HTTP proxy (for overseas endpoints)',
+      'sec.proxyUrlHint': 'Leave empty for direct / HTTPS_PROXY env; e.g. http://127.0.0.1:10808 for Codex/Claude/OpenRouter.',
+      'sec.proxyBypass': 'Proxy bypass hosts',
+      'sec.proxyBypassHint': 'Comma-separated host suffixes that connect directly instead of via the proxy (mainland-China hosts bypass by default; system NO_PROXY is merged in). Empty = proxy everything.',
       'interval.60': '1 min',
       'interval.180': '3 min',
       'interval.300': '5 min',
@@ -883,6 +919,9 @@ window.__ModuleLoader__.load({
       template: '',
       autoFollowModel: true,
       pinnedAdapterId: '',
+      proxyUrl: '',
+      proxyBypass: '',
+      issueReportEnabled: true,
       refreshIntervalSec: 300,
       hoverRefreshEnabled: false,
       zcodeCredentialsFallback: true,
@@ -895,6 +934,8 @@ window.__ModuleLoader__.load({
     const DATA_AFFECTING_KEYS = new Set([
       'autoFollowModel',
       'pinnedAdapterId',
+      'proxyUrl',
+      'proxyBypass',
       'zcodeCredentialsFallback',
       'localCliAutoDiscovery',
       'disabledAdapters',
@@ -914,6 +955,95 @@ window.__ModuleLoader__.load({
     function patchAffectsData(patch) {
       if (!patch || typeof patch !== 'object') return false;
       return Object.keys(patch).some((k) => DATA_AFFECTING_KEYS.has(k));
+    }
+
+    /* =========================================================================
+     * Live generation speed
+     *
+     * While a model step is streaming the host estimates tokens/s from the
+     * streamed characters (see src/host/live-speed.js) and pushes it over SSE;
+     * a connection that cannot stream falls back to short polling.
+     * ======================================================================= */
+    const liveSpeedCache = new Map();
+    const liveSpeedSubs = new Map();
+
+    function readLiveSpeed(sessionId) {
+      return liveSpeedCache.get(sessionId) || null;
+    }
+
+    function subscribeLiveSpeed(sessionId, onChange) {
+      if (!sessionId) return () => {};
+      let entry = liveSpeedSubs.get(sessionId);
+      if (!entry) {
+        entry = { listeners: new Set(), source: null, timer: null, errors: 0, close: null };
+        liveSpeedSubs.set(sessionId, entry);
+        const emit = (snap) => {
+          if (!snap || typeof snap !== 'object' || !snap.ok) return;
+          liveSpeedCache.set(sessionId, snap);
+          for (const listener of [...entry.listeners]) {
+            try { listener(); } catch {}
+          }
+        };
+        const poll = async () => {
+          try {
+            emit(await apiRequest(`/live-speed?sessionId=${encodeURIComponent(sessionId)}`));
+          } catch {}
+        };
+        const startPolling = () => {
+          if (entry.timer !== null) return;
+          entry.timer = window.setInterval(poll, 400);
+          void poll();
+        };
+        entry.close = () => {
+          if (entry.source) {
+            try { entry.source.close(); } catch {}
+            entry.source = null;
+          }
+          if (entry.timer !== null) {
+            window.clearInterval(entry.timer);
+            entry.timer = null;
+          }
+        };
+        if (typeof EventSource === 'function') {
+          try {
+            const source = new EventSource(resolveApiUrl(`/live-speed?sessionId=${encodeURIComponent(sessionId)}&stream=1`));
+            entry.source = source;
+            source.onmessage = (event) => {
+              entry.errors = 0;
+              try { emit(JSON.parse(event.data)); } catch {}
+            };
+            // A proxy that buffers the stream would make EventSource reconnect forever:
+            // after a few failures stop streaming and poll instead.
+            source.onerror = () => {
+              entry.errors += 1;
+              if (entry.errors < 3) return;
+              try { source.close(); } catch {}
+              entry.source = null;
+              startPolling();
+            };
+          } catch {
+            startPolling();
+          }
+        } else {
+          startPolling();
+        }
+      }
+      entry.listeners.add(onChange);
+      return () => {
+        entry.listeners.delete(onChange);
+        if (entry.listeners.size === 0 && liveSpeedSubs.get(sessionId) === entry) {
+          liveSpeedSubs.delete(sessionId);
+          liveSpeedCache.delete(sessionId);
+          if (entry.close) entry.close();
+        }
+      };
+    }
+
+    /** Live estimate for a session while a model step is streaming; `live` is false when idle. */
+    function useLiveSpeed(sessionId) {
+      const subscribe = React.useCallback((onChange) => subscribeLiveSpeed(sessionId, onChange), [sessionId]);
+      const getSnapshot = React.useCallback(() => readLiveSpeed(sessionId), [sessionId]);
+      return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
     }
 
     class ClientQuotaStore {
@@ -1065,6 +1195,10 @@ window.__ModuleLoader__.load({
         });
         void this.loadAdapters();
         return res;
+      }
+
+      async readIssueReport(name) {
+        return apiRequest(`/issue-report?name=${encodeURIComponent(String(name || ''))}`);
       }
 
       async reloadDropins() {
@@ -1280,6 +1414,63 @@ window.__ModuleLoader__.load({
     /* =========================================================================
      * 1. Quota Portal Popover
      * ======================================================================= */
+    async function copyTextToClipboard(text) {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '0';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return Boolean(ok);
+      } catch {
+        return false;
+      }
+    }
+
+    /** Location of the issue report written for a failed quota fetch, with copy buttons. */
+    function IssueReportRow({ report, store, t }) {
+      const [copyStatus, setCopyStatus] = React.useState('');
+      const timerRef = React.useRef(null);
+      React.useEffect(() => () => { if (timerRef.current) window.clearTimeout(timerRef.current); }, []);
+      if (!report || !report.path) return null;
+      const flash = (ok) => {
+        setCopyStatus(ok ? 'copied' : 'failed');
+        if (timerRef.current) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(() => setCopyStatus(''), 1800);
+      };
+      const copyReport = async () => {
+        try {
+          const res = await store.readIssueReport(report.fileName);
+          flash(await copyTextToClipboard(String(res?.content || '')));
+        } catch {
+          flash(false);
+        }
+      };
+      return h('div', { className: 'dqs-issue' },
+        h('div', { className: 'dqs-issue-label' }, t('pop.issueLog')),
+        h('div', { className: 'dqs-issue-path', title: report.path }, report.path),
+        h('div', { className: 'dqs-issue-actions' },
+          h('button', { type: 'button', className: 'dqs-issue-btn', onClick: () => { void copyReport(); } }, t('pop.copyReport')),
+          h('button', { type: 'button', className: 'dqs-issue-btn', onClick: () => { void copyTextToClipboard(report.path).then(flash); } }, t('pop.copyPath')),
+          copyStatus === 'copied' ? h('span', { className: 'dqs-issue-status dqs-tier-low' }, t('pop.copied')) : null,
+          copyStatus === 'failed' ? h('span', { className: 'dqs-issue-status dqs-tier-high' }, t('pop.copyFailed')) : null,
+          Number(report.occurrences) > 1 ? h('span', { className: 'dqs-muted' }, t('pop.issueOccurrences', { n: report.occurrences })) : null,
+        ),
+        h('div', { className: 'dqs-hint' }, t('pop.issueLogHint')),
+      );
+    }
+
     function QuotaPopover({
       anchorEl,
       panelRef,
@@ -1385,7 +1576,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dqs-pop-head' },
             h('div', { className: 'dqs-pop-title-wrap' },
               h('div', { className: 'dqs-pop-title' }, headline),
-              pl?.tierLabel
+              pl?.tierLabel && !String(headline || '').includes(pl.tierLabel)
                 ? h('span', { className: 'dqs-badge dqs-badge-tier' }, pl.tierLabel)
                 : null,
             ),
@@ -1587,6 +1778,7 @@ window.__ModuleLoader__.load({
                       `${t('pop.currentModel')}: ${activeModelLabel}${modelInfo?.provider ? ` (${modelInfo.provider})` : ''}`,
                     )
                   : null,
+                h(IssueReportRow, { report: snapshot.issueReport, store, t }),
               )
             : null,
 
@@ -2670,6 +2862,7 @@ window.__ModuleLoader__.load({
       const settledNodes = useChat((s) => s?.legacy?.nodes);
       const usage = useProjection('tokenUsage');
       const projectedStats = useProjection('sessionStats');
+      const liveSpeed = useLiveSpeed(sessionId);
       const cwd = useSessions((s) => (sessionId ? s?.byId?.[sessionId]?.cwd : '')) || '';
 
       const stats = React.useMemo(() => projectedStats ?? deriveStatsFromNodes(settledNodes || []), [projectedStats, settledNodes]);
@@ -2748,9 +2941,14 @@ window.__ModuleLoader__.load({
         ? stats.decodeTokens / (stats.decodeMs / 1000)
         : (dockSummary?.session?.avgTps ?? dockSummary?.today?.avgTps ?? null);
       const latestStepTps = derivedTools.latestTps ?? dockSummary?.session?.latestTps ?? dockSummary?.today?.latestTps ?? null;
-      const liveTps = speedMode === 'average'
+      // While a model step is streaming the host estimates the speed from the streamed
+      // characters; it replaces the settled reading until the step finishes.
+      const liveEstimate = liveSpeed && liveSpeed.live && Number.isFinite(liveSpeed.tps) && liveSpeed.tps > 0 && liveSpeed.tps < 2000
+        ? liveSpeed.tps
+        : null;
+      const liveTps = liveEstimate ?? (speedMode === 'average'
         ? (sessionAvgTps ?? latestStepTps)
-        : (latestStepTps ?? sessionAvgTps);
+        : (latestStepTps ?? sessionAvgTps));
       const billedIn = usage ? billedInputTokens(usage) : (dockSummary?.session?.billedInput || 0);
       const outTok = usage ? (usage.outputTokens || 0) : (dockSummary?.session?.outputTokens || 0);
       const sessTokens = billedIn + outTok;
@@ -2775,7 +2973,7 @@ window.__ModuleLoader__.load({
           snapshot,
           displayMode: settings.quotaDisplayMode,
           speedMode,
-          latestTps: latestStepTps,
+          latestTps: liveEstimate ?? latestStepTps,
           avgTps: sessionAvgTps,
           zhFlag,
         }).trim();
@@ -2798,6 +2996,13 @@ window.__ModuleLoader__.load({
         if (showSpd || showTtft) {
           const tier = showSpd ? tierForTps(liveTps) : 'neutral';
           const tipParts = [];
+          if (liveEstimate != null) {
+            tipParts.push(`${t('speed.live')} ≈${formatTps(liveEstimate)} tok/s`);
+          } else if (liveSpeed && liveSpeed.live) {
+            tipParts.push(liveSpeed.stalled
+              ? t('speed.stalled')
+              : (liveSpeed.phase === 'thinking' ? t('speed.thinking') : (liveSpeed.phase === 'tool' ? t('speed.tool') : t('speed.waiting'))));
+          }
           if (latestStepTps != null) tipParts.push(`${t('speed.latest')} ${formatTps(latestStepTps)} tok/s`);
           if (sessionAvgTps != null) tipParts.push(`${t('speed.average')} ${formatTps(sessionAvgTps)} tok/s`);
           if (showTtft) tipParts.push(`${t('dock.ttftPrefix')} ${formatDuration(ttftAvgMs)}`);
@@ -2810,7 +3015,7 @@ window.__ModuleLoader__.load({
               'aria-expanded': activeModal?.kind === 'analytics' && activeModal.view === 'speed' ? 'true' : 'false',
               onClick: (e) => toggleAnalytics('speed', 'recent', 'recent', e),
             },
-              showSpd ? h('span', { className: `dqs-tier-${tier} dqs-strong` }, `⚡${formatTpsInt(liveTps)}t/s`) : null,
+              showSpd ? h('span', { className: `dqs-tier-${tier} dqs-strong${liveEstimate != null ? ' dqs-live' : ''}` }, `⚡${liveEstimate != null ? '≈' : ''}${formatTpsInt(liveTps)}t/s`) : null,
               showSpd && showTtft ? h('span', { className: 'dqs-dock-dot', 'aria-hidden': 'true' }, '·') : null,
               showTtft ? h('span', { className: 'dqs-muted' }, `${t('dock.ttftPrefix')}${formatCompactDuration(ttftAvgMs)}`) : null,
             ),
@@ -3132,6 +3337,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [notice, setNotice] = React.useState(null);
       const [tplDraft, setTplDraft] = React.useState(null);
+      const [proxyDraft, setProxyDraft] = React.useState(null);
+      const [bypassDraft, setBypassDraft] = React.useState(null);
       const tplRef = React.useRef(null);
 
       const [expandedProv, setExpandedProv] = React.useState('');
@@ -3617,6 +3824,73 @@ window.__ModuleLoader__.load({
                         ),
                       ),
                     ),
+                    h('div', { className: 'dqs-row dqs-row-block' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.proxyUrl')),
+                        h('span', { className: 'dqs-hint' }, t('sec.proxyUrlHint')),
+                        h('div', { className: 'dqs-inline', style: { marginTop: '4px' } },
+                          h('input', {
+                            type: 'text',
+                            className: 'dqs-input',
+                            'aria-label': t('sec.proxyUrl'),
+                            value: proxyDraft ?? settings.proxyUrl ?? '',
+                            placeholder: 'http://127.0.0.1:10808',
+                            spellCheck: false,
+                            disabled: busy,
+                            onChange: (e) => setProxyDraft(e.currentTarget.value),
+                            onBlur: () => {
+                              if (proxyDraft === null) return;
+                              const next = proxyDraft.trim();
+                              setProxyDraft(null);
+                              if (next !== (settings.proxyUrl || '')) void savePatch({ proxyUrl: next });
+                            },
+                            onKeyDown: (e) => { if (e.key === 'Enter') e.currentTarget.blur(); },
+                          }),
+                        ),
+                      ),
+                    ),
+                    h('div', { className: 'dqs-row dqs-row-block' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.proxyBypass')),
+                        h('span', { className: 'dqs-hint' }, t('sec.proxyBypassHint')),
+                        h('div', { className: 'dqs-inline', style: { marginTop: '4px' } },
+                          h('input', {
+                            type: 'text',
+                            className: 'dqs-input',
+                            'aria-label': t('sec.proxyBypass'),
+                            value: bypassDraft ?? settings.proxyBypass ?? '',
+                            placeholder: '.cn, kimi.com, api.example.com',
+                            spellCheck: false,
+                            disabled: busy,
+                            onChange: (e) => setBypassDraft(e.currentTarget.value),
+                            onBlur: () => {
+                              if (bypassDraft === null) return;
+                              const next = bypassDraft.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean).join(',').slice(0, 600);
+                              setBypassDraft(null);
+                              if (next !== (settings.proxyBypass || '')) void savePatch({ proxyBypass: next });
+                            },
+                            onKeyDown: (e) => { if (e.key === 'Enter') e.currentTarget.blur(); },
+                          }),
+                        ),
+                      ),
+                    ),
+                    h('div', { className: 'dqs-row' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, t('sec.issueReport')),
+                        h('span', { className: 'dqs-hint' }, t('sec.issueReportHint')),
+                      ),
+                      h('label', { className: 'dqs-toggle' },
+                        h('input', {
+                          type: 'checkbox',
+                          'aria-label': t('sec.issueReport'),
+                          checked: settings.issueReportEnabled !== false,
+                          disabled: busy,
+                          onChange: (e) => { void savePatch({ issueReportEnabled: e.currentTarget.checked }); },
+                        }),
+                        h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+
                     h('div', { className: 'dqs-row' },
                       h('div', { className: 'dqs-copy' },
                         h('span', { className: 'dqs-label' }, t('sec.hoverRefresh')),
@@ -3780,12 +4054,15 @@ window.__ModuleLoader__.load({
                           ),
 
                           testSnap
-                            ? h('div', { className: 'dqs-test-out', 'data-ok': (testSnap.status === 'ok' || testSnap.status === 'telemetry') ? 'true' : 'false' },
-                                testSnap.status === 'ok'
-                                  ? `✓ ${formatPlanHeadline(testSnap)} — ${formatCompactQuota(testSnap, settings.quotaDisplayMode, zhFlag) || 'OK'}`
-                                  : testSnap.status === 'telemetry'
-                                    ? `✓ ${formatPlanHeadline(testSnap)} — ${zhFlag ? '已连接（无公开余额接口，展示本机 DSH 实时用量）' : 'Connected (local DSH telemetry)'}`
-                                    : `⚠ [${testSnap.status}] ${zhFlag ? (testSnap.statusMessage || '') : (testSnap.statusMessageEn || testSnap.statusMessage || '')}`,
+                            ? h(Fragment, null,
+                                h('div', { className: 'dqs-test-out', 'data-ok': (testSnap.status === 'ok' || testSnap.status === 'telemetry') ? 'true' : 'false' },
+                                  testSnap.status === 'ok'
+                                    ? `✓ ${formatPlanHeadline(testSnap)} — ${formatCompactQuota(testSnap, settings.quotaDisplayMode, zhFlag) || 'OK'}`
+                                    : testSnap.status === 'telemetry'
+                                      ? `✓ ${formatPlanHeadline(testSnap)} — ${zhFlag ? '已连接（无公开余额接口，展示本机 DSH 实时用量）' : 'Connected (local DSH telemetry)'}`
+                                      : `⚠ [${testSnap.status}] ${zhFlag ? (testSnap.statusMessage || '') : (testSnap.statusMessageEn || testSnap.statusMessage || '')}`,
+                                ),
+                                testSnap.issueReport ? h(IssueReportRow, { report: testSnap.issueReport, store, t }) : null,
                               )
                             : null,
 
@@ -4335,6 +4612,21 @@ window.__ModuleLoader__.load({
 }
 .dqs-pop-notice[data-status="auth_failed"]{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-error))}
 .dqs-pop-notice-sub{margin-top:4px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
+.dqs-issue{margin-top:8px;padding-top:8px;border-top:1px dashed var(--dsw-alias-border-l2)}
+.dqs-issue-label{font-size:12px;font-weight:700;color:var(--dsw-alias-label-primary)}
+.dqs-issue-path{
+  margin-top:2px;font-size:11px;line-height:1.45;color:var(--dsw-alias-label-secondary);
+  word-break:break-all;user-select:text;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+.dqs-issue-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+.dqs-issue-btn{
+  appearance:none;padding:2px 9px;border-radius:6px;cursor:pointer;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-primary);font:inherit;font-size:11.5px;line-height:1.4;white-space:nowrap;
+}
+.dqs-issue-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dqs-issue-status{font-size:11.5px}
 .dqs-pop-controls{
   display:flex;align-items:center;gap:6px;flex-wrap:wrap;
   margin-top:11px;padding-top:9px;border-top:1px solid var(--dsw-alias-border-l2);
@@ -4396,6 +4688,9 @@ window.__ModuleLoader__.load({
 }
 .dqs-dock-icon{font-size:11px;opacity:.85}
 .dqs-dock-dot{opacity:.55;margin:0 1px}
+.dqs-live{animation:dqs-live-pulse 1.2s ease-in-out infinite}
+@keyframes dqs-live-pulse{0%,100%{opacity:1}50%{opacity:.6}}
+@media (prefers-reduced-motion: reduce){.dqs-live{animation:none}}
 .dqs-dock-sep{color:var(--dsw-alias-separator-primary);margin:0 1px;user-select:none;opacity:.65}
 .dqs-dock-gear{padding:1px 4px;font-size:12px}
 

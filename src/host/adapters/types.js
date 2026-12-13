@@ -2,9 +2,203 @@
  * Shared adapter helpers, normalized QuotaSnapshot builders, and safe HTTP client.
  */
 import crypto from 'node:crypto';
+import http from 'node:http';
+import https from 'node:https';
+import tls from 'node:tls';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
 export const MAX_RESPONSE_BYTES = 256 * 1024;
+
+function isLoopbackHostname(host) {
+  const h = String(host || '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1';
+}
+
+/**
+ * Zero-dependency HTTP(S) JSON request over an HTTP CONNECT proxy (used when
+ * `proxyUrl` or `HTTPS_PROXY` is configured and target is non-loopback).
+ * Enforces timeout, MAX_RESPONSE_BYTES, no redirects, and clean error sanitization.
+ */
+function fetchViaHttpProxy(targetUrl, proxyUrl, { method = 'GET', headers = {}, body, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(targetUrl);
+    const proxy = new URL(proxyUrl);
+    const proxyHost = proxy.hostname;
+    const proxyPort = Number(proxy.port) || (proxy.protocol === 'https:' ? 443 : 80);
+    const isHttpsTarget = target.protocol === 'https:';
+    const targetPort = Number(target.port) || (isHttpsTarget ? 443 : 80);
+
+    let settled = false;
+    let connectReq = null;
+    let activeReq = null;
+    let tunnelSocket = null;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try { connectReq?.destroy(); } catch {}
+      try { activeReq?.destroy(); } catch {}
+      try { tunnelSocket?.destroy(); } catch {}
+      reject(err);
+    };
+    const onAbort = () => fail(quotaError('caller_aborted', 'request aborted'));
+    if (signal) {
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    const timer = setTimeout(() => fail(quotaError('network_error', 'request timed out')), timeoutMs);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+
+    const sendHttp = (socketForTls) => {
+      const reqHeaders = {
+        accept: 'application/json',
+        host: target.host,
+        connection: 'close',
+        ...headers,
+      };
+      const payload = body !== undefined ? Buffer.from(typeof body === 'string' ? body : JSON.stringify(body), 'utf8') : null;
+      if (payload) reqHeaders['content-length'] = String(payload.byteLength);
+
+      const mod = isHttpsTarget ? https : http;
+      const reqOpts = isHttpsTarget
+        ? {
+            method,
+            hostname: target.hostname,
+            port: targetPort,
+            path: `${target.pathname}${target.search}`,
+            headers: reqHeaders,
+            createConnection: () => tls.connect({ socket: socketForTls, servername: target.hostname }),
+          }
+        : {
+            method,
+            hostname: proxyHost,
+            port: proxyPort,
+            path: targetUrl,
+            headers: reqHeaders,
+          };
+
+      activeReq = mod.request(reqOpts, (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400) {
+          res.resume();
+          fail(quotaError('network_error', `HTTP ${status} redirect blocked`, { httpStatus: status }));
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total > MAX_RESPONSE_BYTES) {
+            fail(quotaError('parse_error', 'response exceeds size limit'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          const text = Buffer.concat(chunks).toString('utf8');
+          const hdrs = res.headers || {};
+          resolve({
+            ok: status >= 200 && status < 300,
+            status,
+            headers: { get: (k) => { const v = hdrs[String(k).toLowerCase()]; return Array.isArray(v) ? v.join(', ') : (v ?? null); } },
+            text: async () => text,
+          });
+        });
+        res.on('error', () => fail(quotaError('network_error', 'proxy response error')));
+      });
+      activeReq.on('error', () => fail(quotaError('network_error', 'proxy request failed')));
+      if (payload) activeReq.write(payload);
+      activeReq.end();
+    };
+
+    if (!isHttpsTarget) {
+      sendHttp(null);
+      return;
+    }
+
+    connectReq = http.request({
+      host: proxyHost,
+      port: proxyPort,
+      method: 'CONNECT',
+      path: `${target.hostname}:${targetPort}`,
+      headers: { host: `${target.hostname}:${targetPort}` },
+    });
+    connectReq.on('connect', (res, socket) => {
+      tunnelSocket = socket;
+      if (res.statusCode !== 200) {
+        fail(quotaError('network_error', `proxy CONNECT HTTP ${res.statusCode || 0}`));
+        return;
+      }
+      sendHttp(socket);
+    });
+    connectReq.on('error', () => fail(quotaError('network_error', 'proxy unreachable')));
+    connectReq.end();
+  });
+}
+
+/**
+ * Host suffixes that stay on a DIRECT connection even when a proxy is
+ * configured: mainland-China API hosts are reachable without an overseas proxy
+ * and are often slower or flaky through one. Shown (and editable) in Settings.
+ */
+export const DEFAULT_PROXY_BYPASS = '.cn,kimi.com,minimaxi.com,deepseek.com,stepfun.com,aliyuncs.com,volces.com,tencent.com,baichuan-ai.com,lingyiwanwu.com';
+
+/**
+ * Normalize a comma / whitespace separated bypass list ("NO_PROXY" style
+ * entries such as `.cn`, `*.kimi.com` or `kimi.com`) into bare host suffixes.
+ */
+export function parseProxyBypass(list) {
+  const out = new Set();
+  const push = (raw) => {
+    for (const token of String(raw || '').split(/[\s,;]+/)) {
+      const t = token.trim().toLowerCase().replace(/^\*\./, '').replace(/^\./, '');
+      if (t && /^[a-z0-9*.-]+$/.test(t)) out.add(t);
+    }
+  };
+  if (Array.isArray(list)) list.forEach(push);
+  else push(list);
+  return [...out];
+}
+
+/** Loopback and bypass-listed hosts never go through the proxy. */
+export function isProxyBypassedHost(hostname, bypass = []) {
+  const host = String(hostname || '').toLowerCase();
+  if (!host) return false;
+  if (isLoopbackHostname(host)) return true;
+  return bypass.some((suffix) => suffix === '*' || host === suffix || host.endsWith(`.${suffix}`));
+}
+
+/**
+ * Create a proxy-aware fetch wrapper when `proxyUrl` (or HTTPS_PROXY/HTTP_PROXY) is configured.
+ * Bypasses the proxy for loopback targets (e.g. a local CPA relay) and for
+ * hosts listed in `bypass` (defaults to mainland-China API hosts).
+ */
+export function makeProxyAwareFetch(baseFetch, proxyUrl, bypass = []) {
+  if (!proxyUrl || baseFetch !== globalThis.fetch) return baseFetch;
+  const bypassList = parseProxyBypass(bypass);
+  return async (url, init = {}) => {
+    try {
+      if (isProxyBypassedHost(new URL(url).hostname, bypassList)) return baseFetch(url, init);
+    } catch {
+      return baseFetch(url, init);
+    }
+    return fetchViaHttpProxy(url, proxyUrl, {
+      method: init.method || 'GET',
+      headers: init.headers || {},
+      body: init.body,
+      signal: init.signal,
+    });
+  };
+}
 
 export function sha16(value) {
   return crypto.createHash('sha256').update(String(value ?? '')).digest('hex').slice(0, 16);
@@ -119,17 +313,138 @@ export function quotaError(code, message, extra = {}) {
   return err;
 }
 
+/* ----------------------------------------------------------------------------
+ * Diagnostic trace (used to write an issue report when a quota fetch fails)
+ *
+ * The registry opens one AsyncLocalStorage scope per fetch. `fetchJson` appends
+ * sanitized request metadata and `resolveFirstCredential` REGISTERS every secret
+ * it hands out. Secret values are never stored in the trace and never written to
+ * disk; the list only exists (in memory, for the lifetime of that single fetch)
+ * so the report writer can scrub each of them verbatim from any text.
+ * ------------------------------------------------------------------------- */
+export const quotaTraceStorage = new AsyncLocalStorage();
+
+export function createTraceScope() {
+  return { startedAt: Date.now(), entries: [], secrets: [] };
+}
+
+/** Remember a secret for the current fetch so it can be scrubbed from the report. */
+export function registerTraceSecret(token) {
+  const scope = quotaTraceStorage.getStore();
+  if (scope && typeof token === 'string' && token.length > 5 && !scope.secrets.includes(token)) {
+    scope.secrets.push(token);
+  }
+}
+
+const TRACE_SAFE_QUERY_KEYS = new Set(['targettype', 'model', 'protocol', 'version']);
+const TRACE_SENSITIVE_HEADER = /auth|key|token|cookie|secret|signature|credential|session|(^|-)id$/i;
+
+/** Mask userinfo and query values of a URL (they can carry tokens or account ids). */
+export function sanitizeUrlForTrace(url) {
+  try {
+    const u = new URL(String(url));
+    if (u.username || u.password) {
+      u.username = '<redacted>';
+      u.password = '';
+    }
+    const params = Array.from(u.searchParams.entries()).map(([k, v]) =>
+      `${encodeURIComponent(k)}=${TRACE_SAFE_QUERY_KEYS.has(k.toLowerCase()) ? `${encodeURIComponent(String(v).slice(0, 60))}` : '<redacted>'}`);
+    return `${u.origin}${u.pathname}${params.length ? `?${params.join('&')}` : ''}${u.hash}`;
+  } catch {
+    return '<invalid-url>';
+  }
+}
+
+/** Keep header names and harmless values (accept, user-agent…); mask credentials and ids. */
+export function sanitizeHeadersForTrace(headers = {}) {
+  const out = {};
+  for (const [name, value] of Object.entries(headers || {})) {
+    const key = String(name).toLowerCase();
+    out[key] = TRACE_SENSITIVE_HEADER.test(key)
+      ? '<redacted>'
+      : String(value).replace(/[\r\n]+/g, ' ').slice(0, 80);
+  }
+  return out;
+}
+
+/** Best-effort body preview (≤ 2 KiB) for failed responses. Never throws. */
+async function peekResponsePreview(res) {
+  try {
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      while (total < 2048) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(Buffer.from(value));
+          total += value.byteLength;
+        }
+      }
+      try { await reader.cancel(); } catch {}
+      return Buffer.concat(chunks).subarray(0, 4096).toString('utf8');
+    }
+    if (typeof res.text === 'function') return String(await res.text()).slice(0, 2048);
+  } catch {}
+  return '';
+}
+
+const MAX_TRACE_ENTRIES = 12;
+
+function pushTrace(scope, entry) {
+  if (scope.entries.length < MAX_TRACE_ENTRIES) scope.entries.push(entry);
+}
+
+/**
+ * `fetchJson` = bounded fetch + diagnostic trace (when a trace scope is open).
+ */
+export async function fetchJson(url, options = {}) {
+  const scope = quotaTraceStorage.getStore();
+  if (!scope) return fetchJsonInner(url, options);
+  const startedAt = Date.now();
+  let httpStatus = null;
+  let preview = '';
+  const base = {
+    method: options.method || 'GET',
+    url,
+    requestHeaders: options.headers || {},
+  };
+  try {
+    const result = await fetchJsonInner(url, {
+      ...options,
+      hooks: {
+        onStatus: (status) => { httpStatus = status; },
+        onPreview: async (res) => { preview = await peekResponsePreview(res); },
+        onText: (text) => { preview = String(text).slice(0, 4096); },
+      },
+    });
+    pushTrace(scope, { ...base, httpStatus, durationMs: Date.now() - startedAt, responsePreview: preview, error: null });
+    return result;
+  } catch (err) {
+    pushTrace(scope, {
+      ...base,
+      httpStatus: httpStatus ?? err?.httpStatus ?? null,
+      durationMs: Date.now() - startedAt,
+      responsePreview: preview,
+      error: { code: err?.quotaCode || 'network_error', message: String(err?.message || err).slice(0, 160) },
+    });
+    throw err;
+  }
+}
+
 /**
  * Bounded JSON fetch with timeout and structured error classification.
  * Never logs Authorization headers or credential contents.
  */
-export async function fetchJson(url, {
+async function fetchJsonInner(url, {
   method = 'GET',
   headers = {},
   body,
   timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
   signal,
   fetchImpl = globalThis.fetch,
+  hooks = {},
 } = {}) {
   if (typeof fetchImpl !== 'function') {
     throw quotaError('network_error', 'fetch is unavailable in this runtime');
@@ -156,6 +471,9 @@ export async function fetchJson(url, {
       signal: ac.signal,
     });
 
+    if (hooks.onStatus) hooks.onStatus(res.status);
+    // Diagnostic body preview for failed responses (never throws, at most 2 KiB).
+    if (!res.ok && hooks.onPreview) await hooks.onPreview(res);
     if (res.status === 401 || res.status === 403) {
       throw quotaError('auth_failed', `HTTP ${res.status}`, { httpStatus: res.status });
     }
@@ -200,6 +518,7 @@ export async function fetchJson(url, {
       }
     }
 
+    if (hooks.onText) hooks.onText(text);
     try {
       return JSON.parse(text);
     } catch {
@@ -312,6 +631,7 @@ export async function resolveFirstCredential(runtime, refs = []) {
       try {
         const hit = await runtime.resolveCredential(ref);
         if (hit && typeof hit.value === 'string' && hit.value.trim()) {
+          registerTraceSecret(hit.value.trim());
           return {
             token: hit.value.trim(),
             ref,
@@ -323,6 +643,7 @@ export async function resolveFirstCredential(runtime, refs = []) {
     }
     const envVal = runtime.env?.[ref];
     if (typeof envVal === 'string' && envVal.trim()) {
+      registerTraceSecret(envVal.trim());
       return {
         token: envVal.trim(),
         ref,
