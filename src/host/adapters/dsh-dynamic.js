@@ -198,10 +198,21 @@ export function compileDshProviderAdapter(dshProfile) {
 
     async resolveSource(runtime) {
       const override = runtime.settings.providerOverrides?.[this.id] || {};
-      const refs = [override.credentialRef, ...envRefs, primaryRef].filter(Boolean);
-      const cred = await resolveFirstCredential(runtime, refs);
       const effUrl = (override.baseUrl || baseUrl).replace(/\/+$/, '');
       const effHost = extractHostname(effUrl);
+      // Security boundary: if override.baseUrl redirects to a different host than the
+      // configured DSH provider profile / official catalog hosts, never send DSH's own
+      // provider API key there — only allow QUOTA_* plugin-scoped credential refs.
+      const allowedHosts = [
+        ...(baseHost ? [baseHost] : []),
+        ...(Array.isArray(catalogEntry?.officialHosts) ? catalogEntry.officialHosts : []),
+      ];
+      const sameOriginOverride = !override.baseUrl
+        || (effHost && (effHost === baseHost || hostMatchesList(effHost, allowedHosts)));
+      const refs = sameOriginOverride
+        ? [override.credentialRef, ...envRefs, primaryRef].filter(Boolean)
+        : [override.credentialRef].filter(Boolean);
+      const cred = await resolveFirstCredential(runtime, refs);
 
       if (!cred) {
         // Local loopback custom APIs (e.g. Ollama / vLLM / local CPA on 127.0.0.1) may run without an API key

@@ -67,6 +67,20 @@ export const DEFAULT_SETTINGS = Object.freeze({
   zcodeCredentialsFallback: true,
   /** Allow cross-app discovery of local CLI auth files (~/.codex, ~/.claude, ~/.gemini, ~/.copilot, ~/.workbuddy) */
   localCliAutoDiscovery: true,
+  /**
+   * Rule-driven automatic reset-card redemption (UI-only; requires secondary confirmation).
+   * Threshold is remaining quota percent, supporting precision down to 0.1%.
+   */
+  autoRedeem: Object.freeze({
+    enabled: false,
+    thresholdRemainingPct: 5.0,
+    minMinutesBeforeReset: 15,
+    windowScope: 'fiveHour',
+    cooldownSec: 300,
+    maxPerDay: 3,
+    adapterIds: Object.freeze([]),
+    confirmedAt: 0,
+  }),
   /** Disabled adapter ids */
   disabledAdapters: [],
   /**
@@ -87,8 +101,41 @@ const VALID_SPEED_MODES = new Set(['latest', 'average']);
 const VALID_CUSTOM_KINDS = new Set(['plan', 'balance']);
 const VALID_CUSTOM_PROTOCOLS = new Set(['auto', 'newapi', 'sub2api', 'cpa', 'json']);
 const VALID_METHODS = new Set(['GET', 'POST']);
-const ALLOWED_EXTRA_KEYS = new Set(['accountId', 'projectId', 'teamId']);
+const VALID_AUTO_SCOPES = new Set(['fiveHour', 'weekly', 'both']);
+const ALLOWED_EXTRA_KEYS = new Set(['accountId', 'projectId', 'teamId', 'orgId']);
 const FORBIDDEN_AUTH_HEADERS = new Set(['host', 'cookie', 'content-length', 'transfer-encoding', 'connection', 'origin', 'referer']);
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function parseNormalizedIpv4(host) {
+  const h = host.toLowerCase();
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) {
+    const octets = h.split('.').map(Number);
+    if (octets.every((n) => n >= 0 && n <= 255)) return octets;
+  }
+  if (/^0x[0-9a-f]+$/.test(h) || /^\d+$/.test(h)) {
+    const num = Number(h);
+    if (Number.isInteger(num) && num >= 0 && num <= 0xffffffff) {
+      return [(num >>> 24) & 255, (num >>> 16) & 255, (num >>> 8) & 255, num & 255];
+    }
+  }
+  // Octal / mixed dotted IPv4 forms (e.g. 0251.0376.0251.0376)
+  if (/^(?:0x[0-9a-f]+|0[0-7]*|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]*|\d+)){3}$/.test(h)) {
+    const parts = h.split('.').map((p) => (/^0x/.test(p) ? parseInt(p, 16) : (/^0\d+$/.test(p) ? parseInt(p, 8) : Number(p))));
+    if (parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) return parts;
+  }
+  const mapped = /^\[?::ffff:([0-9a-f:.]+)\]?$/.exec(h);
+  if (mapped) {
+    const inner = mapped[1];
+    if (inner.includes('.')) return parseNormalizedIpv4(inner);
+    const hexParts = inner.split(':');
+    if (hexParts.length === 2 && hexParts.every((p) => /^[0-9a-f]{1,4}$/.test(p))) {
+      const hi = parseInt(hexParts[0], 16);
+      const lo = parseInt(hexParts[1], 16);
+      return [(hi >>> 8) & 255, hi & 255, (lo >>> 8) & 255, lo & 255];
+    }
+  }
+  return null;
+}
 
 /** Reject non-http(s), embedded user:pass credentials, and cloud metadata / link-local hosts. */
 export function isSafeHttpUrl(raw) {
@@ -99,8 +146,15 @@ export function isSafeHttpUrl(raw) {
   if (u.username || u.password) return false;
   const host = u.hostname.toLowerCase();
   if (!host || host === '0.0.0.0' || host === '::' || host === '[::]') return false;
-  if (/^169\.254\./.test(host) || /^\[?fe[89ab][0-9a-f]:/i.test(host) || host === 'metadata.google.internal') {
+  if (host === 'metadata.google.internal' || host === 'metadata.goog') return false;
+  if (/^\[?fe[89ab][0-9a-f]:/i.test(host) || /^\[?f[cd][0-9a-f]{2}:/i.test(host)) {
     return false;
+  }
+  const ipv4 = parseNormalizedIpv4(host);
+  if (ipv4) {
+    const [a, b] = ipv4;
+    // Block 0.0.0.0/8 ("this network") and 169.254.0.0/16 (link-local / cloud metadata)
+    if (a === 0 || (a === 169 && b === 254)) return false;
   }
   return true;
 }
@@ -189,7 +243,7 @@ function sanitizeProviderOverrides(raw) {
   const out = {};
   for (const [key, val] of Object.entries(raw)) {
     const id = sanitizeString(key, '', 64).trim();
-    if (!id || !val || typeof val !== 'object' || Array.isArray(val)) continue;
+    if (!id || FORBIDDEN_OBJECT_KEYS.has(id) || !val || typeof val !== 'object' || Array.isArray(val)) continue;
     const entry = {};
     if (typeof val.baseUrl === 'string' && val.baseUrl.trim()) {
       const candidate = val.baseUrl.trim().slice(0, 300);
@@ -211,7 +265,7 @@ function sanitizeProviderOverrides(raw) {
     if (val.extra && typeof val.extra === 'object' && !Array.isArray(val.extra)) {
       const extra = {};
       for (const [ek, ev] of Object.entries(val.extra)) {
-        if (ALLOWED_EXTRA_KEYS.has(ek) && typeof ev === 'string' && ev.trim()) {
+        if (!FORBIDDEN_OBJECT_KEYS.has(ek) && ALLOWED_EXTRA_KEYS.has(ek) && typeof ev === 'string' && ev.trim()) {
           extra[ek] = ev.trim().slice(0, 160);
         }
       }
@@ -220,6 +274,49 @@ function sanitizeProviderOverrides(raw) {
     if (Object.keys(entry).length > 0) out[id] = entry;
   }
   return out;
+}
+
+export function normalizeAutoRedeem(raw, base = DEFAULT_SETTINGS.autoRedeem) {
+  const b = { ...DEFAULT_SETTINGS.autoRedeem, ...(base && typeof base === 'object' ? base : {}) };
+  const s = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const thrRaw = Number(s.thresholdRemainingPct ?? b.thresholdRemainingPct);
+  const thresholdRemainingPct = Number.isFinite(thrRaw)
+    ? Math.max(0.1, Math.min(99.9, Math.round(thrRaw * 10) / 10))
+    : DEFAULT_SETTINGS.autoRedeem.thresholdRemainingPct;
+  const minResetRaw = Number(s.minMinutesBeforeReset ?? b.minMinutesBeforeReset);
+  const minMinutesBeforeReset = Number.isFinite(minResetRaw)
+    ? Math.max(0, Math.min(1440, Math.round(minResetRaw)))
+    : DEFAULT_SETTINGS.autoRedeem.minMinutesBeforeReset;
+  const cdRaw = Number(s.cooldownSec ?? b.cooldownSec);
+  const cooldownSec = Number.isFinite(cdRaw)
+    ? Math.max(60, Math.min(86400, Math.round(cdRaw)))
+    : DEFAULT_SETTINGS.autoRedeem.cooldownSec;
+  const maxRaw = Number(s.maxPerDay ?? b.maxPerDay);
+  const maxPerDay = Number.isFinite(maxRaw)
+    ? Math.max(1, Math.min(20, Math.round(maxRaw)))
+    : DEFAULT_SETTINGS.autoRedeem.maxPerDay;
+  const windowScope = VALID_AUTO_SCOPES.has(s.windowScope)
+    ? s.windowScope
+    : (VALID_AUTO_SCOPES.has(b.windowScope) ? b.windowScope : 'fiveHour');
+  const rawAdapters = Array.isArray(s.adapterIds) ? s.adapterIds : b.adapterIds;
+  const adapterIds = [...new Set(
+    (Array.isArray(rawAdapters) ? rawAdapters : [])
+      .filter((x) => typeof x === 'string' && x.trim())
+      .map((x) => x.trim().slice(0, 64))
+  )].slice(0, 20);
+  const enabled = typeof s.enabled === 'boolean' ? s.enabled : Boolean(b.enabled);
+  const confirmedRaw = Number(s.confirmedAt ?? b.confirmedAt);
+  const confirmedAt = enabled && Number.isFinite(confirmedRaw) && confirmedRaw > 0 ? Math.round(confirmedRaw) : 0;
+  return {
+    enabled,
+    thresholdRemainingPct,
+    minMinutesBeforeReset,
+    windowScope,
+    cooldownSec,
+    maxPerDay,
+    adapterIds,
+    confirmedAt,
+  };
 }
 
 export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -286,6 +383,7 @@ export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
     hoverRefreshEnabled: typeof src.hoverRefreshEnabled === 'boolean' ? src.hoverRefreshEnabled : Boolean(b.hoverRefreshEnabled),
     zcodeCredentialsFallback: typeof src.zcodeCredentialsFallback === 'boolean' ? src.zcodeCredentialsFallback : Boolean(b.zcodeCredentialsFallback),
     localCliAutoDiscovery: typeof src.localCliAutoDiscovery === 'boolean' ? src.localCliAutoDiscovery : Boolean(b.localCliAutoDiscovery),
+    autoRedeem: normalizeAutoRedeem(src.autoRedeem, b.autoRedeem),
     disabledAdapters,
     providerOverrides: sanitizeProviderOverrides(src.providerOverrides ?? b.providerOverrides),
     customAdapters,
@@ -337,17 +435,18 @@ export class SettingsStore {
   }
 
   async update(patch) {
-    const merged = normalizeSettings({ ...this.current, ...(patch || {}) }, this.baseConfig);
-    this.current = merged;
+    const safePatch = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {};
+    const merged = normalizeSettings({ ...this.current, ...safePatch }, this.baseConfig);
     await this.persist(merged);
+    this.current = merged;
     this.notify();
     return this.current;
   }
 
   async reset() {
     const fresh = normalizeSettings(DEFAULT_SETTINGS, DEFAULT_SETTINGS);
-    this.current = fresh;
     await this.persist(fresh);
+    this.current = fresh;
     this.notify();
     return this.current;
   }

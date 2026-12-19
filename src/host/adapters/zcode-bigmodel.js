@@ -32,6 +32,7 @@ const ZAI_ORIGIN = 'https://api.z.ai';
 const QUOTA_PATH = '/api/monitor/usage/quota/limit';
 const SUBSCRIPTION_PATH = '/api/biz/subscription/list';
 const RESET_LIST_PATH = '/api/biz/customer-package-reset/list?targetType=PERSONAL';
+const ZCODE_RESET_USE_URL = 'https://zcode.z.ai/api/v1/coding-plan/reset/use';
 const START_PLAN_URL = 'https://zcode.z.ai/api/v1/zcode-plan/billing/balance';
 
 const SUB_TZ_OFFSET_MS = 8 * 3600 * 1000;
@@ -71,9 +72,16 @@ export function normalizeBigModelResetCards(body, nowMs = Date.now()) {
       if (!expireAt) continue;
       const available = item.available === true && expireAt > nowMs;
       if (!available && nowMs - expireAt > sevenDaysMs) continue;
+      const recordId = item.recordId != null
+        ? String(item.recordId).trim()
+        : (item.id != null ? String(item.id).trim() : '');
+      const grantType = typeof item.grantType === 'string' ? item.grantType.slice(0, 24) : '';
       out.push({
+        id: recordId,
+        recordId,
         kind,
-        grantType: typeof item.grantType === 'string' ? item.grantType.slice(0, 24) : '',
+        resetType: kind === 'weekly' ? 'WEEK' : 'FIVE_HOUR',
+        grantType,
         expireAt,
         available,
       });
@@ -96,6 +104,10 @@ export function normalizeBigModelResetCards(body, nowMs = Date.now()) {
     available: allAvail.length,
     fiveHourAvailable: avail5h.length,
     weeklyAvailable: availWk.length,
+    // Official ZCode reset/use picks the soonest-expiring card by reset_type;
+    // actual redeemability is further gated on ZCode JWT availability in fetch().
+    canRedeem: allAvail.length > 0,
+    serverSelectsCard: true,
     nextExpireAt: allAvail.length ? Math.min(...allAvail.map((c) => c.expireAt)) : null,
     lastFiveHourReset: cleanTime(data.lastFiveHourResetTime),
     lastWeeklyReset: cleanTime(data.lastWeekResetTime),
@@ -163,7 +175,7 @@ function parseValidPeriod(validStr, nowMs) {
   const end = parseSubscriptionTimestamp(m[2]);
   if (!start || !end) return null;
   const startMs = start.at ?? serviceDayMs(start.day, false);
-  const endMs = end.at ?? serviceDayMs(end.day, false);
+  const endMs = end.at ?? serviceDayMs(end.day, true);
   return { start: start.day, end: end.day, current: startMs <= nowMs && nowMs < endMs };
 }
 
@@ -171,7 +183,7 @@ export function normalizeBigModelSubscription(body, nowMs = Date.now()) {
   const list = body && typeof body === 'object' && Array.isArray(body.data) ? body.data : null;
   if (!list || list.length === 0) return null;
   const active = list.filter((e) => e && typeof e === 'object' && e.status === 'VALID' && e.inCurrentPeriod === true);
-  const chosen = active.length === 1 ? active[0] : (active[0] || list.find((e) => e && e.status === 'VALID'));
+  const chosen = active[0] || list.find((e) => e && e.status === 'VALID');
   if (!chosen) return null;
 
   const autoRenew = chosen.autoRenew === true || chosen.autoRenew === 1;
@@ -436,6 +448,19 @@ export const zcodeBigModelAdapter = {
     // 1. Plugin-saved credential (and DSH/env credentials only for official origins)
     const cred = await resolveFirstCredential(runtime, [...pluginRefs, ...dshAndEnvRefs]);
     if (cred) {
+      let zcodeJwt = '';
+      let oauthAccessToken = '';
+      if (isOfficialOrigin && family === 'bigmodel' && runtime.settings.zcodeCredentialsFallback && runtime.zcodeReader) {
+        // An API key can list reset cards, but the official reset/use endpoint authenticates with
+        // the local ZCode OAuth access token plus the ZCode JWT (see redeemResetCard).
+        try {
+          // Sequential: the second read reuses the key the first one cached from the OS keychain.
+          const jwtRes = await runtime.zcodeReader.resolveStartPlanJwt(force);
+          const oauthRes = await runtime.zcodeReader.resolveOAuthToken('bigmodel', force);
+          if (jwtRes && jwtRes.token) zcodeJwt = jwtRes.token;
+          if (oauthRes && oauthRes.token) oauthAccessToken = oauthRes.token;
+        } catch {}
+      }
       return {
         token: cred.token,
         source: cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`,
@@ -443,6 +468,7 @@ export const zcodeBigModelAdapter = {
         origin,
         bearer: globalZai,
         family,
+        ...(zcodeJwt && oauthAccessToken ? { redeemToken: { jwt: zcodeJwt, accessToken: oauthAccessToken } } : {}),
       };
     }
 
@@ -451,6 +477,13 @@ export const zcodeBigModelAdapter = {
       if (force) runtime.zcodeReader.resetCooldown();
       const zc = await runtime.zcodeReader.resolveOAuthToken(family, force);
       if (zc && zc.token) {
+        let zcodeJwt = '';
+        if (family === 'bigmodel') {
+          try {
+            const jwtRes = await runtime.zcodeReader.resolveStartPlanJwt(force);
+            if (jwtRes && jwtRes.token) zcodeJwt = jwtRes.token;
+          } catch {}
+        }
         return {
           token: zc.token,
           source: 'zcode-oauth',
@@ -458,6 +491,7 @@ export const zcodeBigModelAdapter = {
           origin,
           bearer: globalZai,
           family,
+          ...(zcodeJwt ? { redeemToken: { jwt: zcodeJwt, accessToken: zc.token } } : {}),
         };
       }
       // Try ZCode Start Plan JWT if no Coding Plan OAuth token was decrypted
@@ -546,7 +580,15 @@ export const zcodeBigModelAdapter = {
     }
 
     const sub = subBody ? normalizeBigModelSubscription(subBody, now) : null;
-    const resetCards = resetBody ? normalizeBigModelResetCards(resetBody, now) : null;
+    const rawResetCards = resetBody ? normalizeBigModelResetCards(resetBody, now) : null;
+    const resetCards = rawResetCards
+      ? {
+          ...rawResetCards,
+          // Official ZCode reset/use requires BOTH the ZCode JWT (`zcodejwttoken`) and the BigModel
+          // OAuth access token; an API key alone can list cards but cannot redeem them.
+          canRedeem: Boolean(rawResetCards.canRedeem && source.family === 'bigmodel' && source.redeemToken),
+        }
+      : null;
     const tierKey = String(normalized.level || '').toLowerCase();
     const tierLabel = formatBigModelTier(tierKey);
     const plan = sub
@@ -576,5 +618,67 @@ export const zcodeBigModelAdapter = {
       noteEn: 'Account-level pool shared across all models on this account. Click chip to refresh; hover previews details.',
       fetchedAt: now,
     });
+  },
+
+  /**
+   * Redeem one BigModel reset card via the official ZCode endpoint:
+   * `POST https://zcode.z.ai/api/v1/coding-plan/reset/use`.
+   * Authenticates with the local ZCode JWT (`Authorization: Bearer <jwt>`) and the BigModel
+   * OAuth access token (`X-Bigmodel-Authorization: <token>`); `source.redeemToken` carries both
+   * as `{ jwt, accessToken }`. The server always picks the soonest-expiring card matching
+   * `reset_type` (`FIVE_HOUR` | `WEEK`).
+   * Only invoked from UI confirmation or user-confirmed auto-redeem rules (never Agent tools).
+   */
+  async redeemResetCard(runtime, source, { cardId = '', resetType = 'FIVE_HOUR', requestId, signal } = {}) {
+    if (!source || source.family !== 'bigmodel') {
+      throw quotaError('unsupported', '当前登录态不支持在插件内使用 BigModel 重置卡');
+    }
+    const jwt = String(source.redeemToken?.jwt || '').trim();
+    const accessToken = String(source.redeemToken?.accessToken || '').trim();
+    if (!jwt || !accessToken) {
+      throw quotaError('unsupported', '需要本机 ZCode 登录态（OAuth 访问令牌与 zcodejwttoken）才能调用官方核销接口；仅 API Key 无法核销');
+    }
+    // ZCode's own client caps the idempotency key at 64 characters.
+    const cleanRequestId = String(requestId || '').trim().slice(0, 64);
+    if (!cleanRequestId) {
+      throw quotaError('unsupported', '缺少幂等 requestId');
+    }
+    const cleanResetType = resetType === 'WEEK' ? 'WEEK' : 'FIVE_HOUR';
+    const jwtHeader = /^Bearer\s/i.test(jwt) ? jwt : `Bearer ${jwt}`;
+    const body = await fetchJson(ZCODE_RESET_USE_URL, {
+      method: 'POST',
+      headers: {
+        authorization: jwtHeader,
+        'X-Bigmodel-Authorization': accessToken,
+        'Bigmodel-Target-Type': 'PERSONAL',
+        'content-type': 'application/json',
+      },
+      body: {
+        idempotency_key: cleanRequestId,
+        reset_type: cleanResetType,
+      },
+      signal,
+      fetchImpl: runtime.fetchImpl || globalThis.fetch,
+    });
+    if (
+      !body
+      || typeof body !== 'object'
+      || body.success === false
+      || (body.code !== 0 && body.code !== 200)
+      || !body.data
+      || typeof body.data !== 'object'
+      || body.data.used !== true
+    ) {
+      const msg = String(body?.msg || body?.message || 'ZCode rejected reset-card redemption').slice(0, 120);
+      throw quotaError('redeem_rejected', msg);
+    }
+    return {
+      ok: true,
+      adapterId: this.id,
+      cardId: String(cardId || '').trim(),
+      resetType: cleanResetType,
+      message: '重置卡已使用（服务端自动消耗最早到期卡），额度窗口已刷新',
+      messageEn: 'Reset card redeemed (soonest-expiring card used); quota window refreshed',
+    };
   },
 };

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Quota & status bar",
-    "description": "Inspired by dsh-statusbar-config and zcode-token-usage-statusbar: displays a model-following plan quota / remaining chip, a live generation-speed estimate, clickable Speed / Token / Tool analytics dashboards and a template status bar below the composer. Supports ZCode / BigModel, DeepSeek, OpenAI Codex, Anthropic Claude, Google Antigravity, GitHub Copilot, Gemini, MiniMax, Kimi, OpenRouter, all 42 DSH third-party providers, all 4 custom model API protocols, NewAPI / Sub2API / CPA relays and ~/.dsh/quota-adapters/ scripts, with reset-credit display. Reads DSH credentials and optional local CLI sign-in files (toggleable); never consumes quota.",
+    "description": "Inspired by dsh-statusbar-config and zcode-token-usage-statusbar: displays a model-following plan quota / remaining chip with countdown-first reset times and cycle-linked local usage, a live generation-speed estimate, clickable Speed (20t/today/7d/30d + calendar heatmap) / Token (4-tier 2-decimal cache hit) / Tool analytics dashboards and a template status bar below the composer. Supports ZCode / BigModel, DeepSeek, OpenAI Codex, Anthropic Claude, Google Antigravity, GitHub Copilot, Gemini, MiniMax, Kimi, OpenRouter, all 42 DSH third-party providers, all 4 custom model API protocols, NewAPI / Sub2API / CPA relays and ~/.dsh/quota-adapters/ scripts, with reset-credit display, two-click manual redemption, and optional rule-driven auto-redeem down to 0.1% remaining (requires secondary confirmation, prominently badged on quota displays, never exposed to Agent tools). Reads DSH credentials and optional local CLI sign-in files (toggleable).",
     "detail": "docs/DETAIL.md"
   }
 }

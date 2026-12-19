@@ -10,7 +10,7 @@
  *    records credits and requests consumed on this machine; it says nothing
  *    about the remaining plan balance, which only the WorkBuddy app shows.
  */
-import { exec } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,13 +23,25 @@ import { buildStatusSnapshot, clampPct, fetchJson, makeWindow, quotaError, toNum
  */
 function runOmpUsage(timeout = 25_000) {
   return new Promise((resolve, reject) => {
-    exec('omp usage --json', { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true, shell: true }, (err, stdout) => {
+    const file = process.platform === 'win32' ? 'omp.cmd' : 'omp';
+    const onDone = (err, stdout) => {
       if (err) {
+        if (err.code === 'ENOENT') {
+          reject(quotaError('not_found', 'omp executable not found'));
+          return;
+        }
         const killed = err.killed || err.signal === 'SIGTERM';
-        reject(quotaError(killed ? 'network_error' : 'parse_error', killed ? 'omp usage --json timed out' : 'omp usage --json failed'));
+        reject(quotaError(killed ? 'network_error' : 'parse_error', killed ? 'omp usage --json timed out' : 'omp usage --json exited non-zero'));
         return;
       }
       resolve(String(stdout || ''));
+    };
+    execFile(file, ['usage', '--json'], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+      if (err && err.code === 'ENOENT' && process.platform === 'win32') {
+        execFile('omp', ['usage', '--json'], { timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, onDone);
+        return;
+      }
+      onDone(err, stdout);
     });
   });
 }
@@ -79,19 +91,33 @@ export function parseOmpWindows(report) {
   }
   entries.forEach((entry, index) => {
     if (!entry || typeof entry !== 'object') return;
-    const used = firstNumber(entry, ['usedPercent', 'used_percent', 'percent', 'utilization', 'usedRatio', 'used_ratio']);
-    const remaining = firstNumber(entry, ['remainingPercent', 'remaining_percent', 'remainingFraction', 'remaining_fraction', 'remainingRatio']);
+    const usedPctRaw = firstNumber(entry, ['usedPercent', 'used_percent', 'percent']);
+    const usedFracRaw = firstNumber(entry, ['utilization', 'usedRatio', 'used_ratio']);
+    const remPctRaw = firstNumber(entry, ['remainingPercent', 'remaining_percent']);
+    const remFracRaw = firstNumber(entry, ['remainingFraction', 'remaining_fraction', 'remainingRatio']);
     const usedCount = firstNumber(entry, ['used', 'usage']);
     const total = firstNumber(entry, ['total', 'limit', 'allowance', 'entitlement']);
     const name = windowName(entry, index);
+
+    let usedPercent = usedPctRaw !== null ? clampPct(usedPctRaw) : null;
+    if (usedPercent === null && usedFracRaw !== null) {
+      usedPercent = clampPct(usedFracRaw <= 1 ? usedFracRaw * 100 : usedFracRaw);
+    }
+    let remainingPercent = remPctRaw !== null ? clampPct(remPctRaw) : null;
+    if (remainingPercent === null && remFracRaw !== null) {
+      remainingPercent = clampPct(remFracRaw <= 1 ? remFracRaw * 100 : remFracRaw);
+    }
+    if (usedPercent === null && remainingPercent !== null) usedPercent = clampPct(100 - remainingPercent);
+    if (remainingPercent === null && usedPercent !== null) remainingPercent = clampPct(100 - usedPercent);
+
     const window = makeWindow({
       id: `omp_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 28) || index}`,
       shortLabel: name.slice(0, 10),
       shortLabelEn: name.slice(0, 10),
       label: name,
       labelEn: name,
-      usedPercent: used !== null && used > 1 ? used : null,
-      remainingPercent: remaining !== null ? (remaining <= 1 ? clampPct(remaining * 100) : null) : (used !== null && used <= 1 ? clampPct(100 - used * 100) : null),
+      usedPercent,
+      remainingPercent,
       used: usedCount,
       total,
       resetsAt: RESET_KEYS.map((key) => resetToMs(entry[key])).find((ms) => ms !== null) ?? null,
@@ -161,7 +187,7 @@ export const ohMyPiAdapter = {
     try {
       stdout = await runOmpUsage();
     } catch (err) {
-      if (/failed/i.test(String(err?.message))) {
+      if (err?.quotaCode === 'not_found') {
         return buildStatusSnapshot(this, {
           status: 'stub',
           kind: 'plan',

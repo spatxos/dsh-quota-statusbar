@@ -33,11 +33,12 @@ const URL_KEY = /^(url|baseurl|baseURL|endpoint|apibase|origin)$/i;
 const SECRET_PATTERNS = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g, // JWT
   /\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{8,}/g, // GitHub tokens
-  /\bsk-[A-Za-z0-9._-]{8,}/g, // OpenAI-style keys
+  /\bsk-[A-Za-z0-9._-]{8,}/g, // OpenAI / Anthropic style keys
   /\bya29\.[A-Za-z0-9._-]{8,}/g, // Google OAuth access tokens
   /\bAIza[A-Za-z0-9_-]{20,}/g, // Google API keys
   /\bxox[baprs]-[A-Za-z0-9-]{8,}/g, // Slack tokens
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, // bearer credentials echoed in text
+  /\btoken\s+[A-Za-z0-9._~+/=-]{12,}/gi, // `Authorization: token <...>` (e.g. GitHub Copilot)
 ];
 
 /** Replace every registered secret and every secret-looking token in free text. */
@@ -305,6 +306,8 @@ export class IssueReporter {
       if (prev && at - prev.lastAt <= this.mergeWindowMs) {
         prev.count += 1;
         prev.lastAt = at;
+        prev.info = info;
+        prev.secrets = secrets;
         this.write(prev.path, buildIssueReport({
           ...prev.info,
           env: prev.info.env || this.env,

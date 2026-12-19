@@ -718,11 +718,12 @@ test('MiniMax: no-plan keys get a clear telemetry / Admin-balance state and real
       fetchImpl: async (url) => (String(url).endsWith('/coding_plan/remains') ? jsonRes(codingBody) : jsonRes({}, 404)),
     });
     const active = await regCoding.getQuota({ provider: 'minimax-cn', model: 'MiniMax-M2.5', reason: 'manual' });
-    assert.equal(active.snapshot.windows[0].usedPercent, 5);
-    assert.deepEqual([active.snapshot.windows[0].used, active.snapshot.windows[0].total], [100, 2000]);
+    // MiniMax quirk: current_interval_usage_count is REMAINING count (100 left of 2000 → 1900 used / 95%)
+    assert.equal(active.snapshot.windows[0].usedPercent, 95);
+    assert.deepEqual([active.snapshot.windows[0].used, active.snapshot.windows[0].remaining, active.snapshot.windows[0].total], [1900, 100, 2000]);
     // A background poll for another model must not reuse the first model's fresh cached row (per-model cache scope)
     const other = await regCoding.getQuota({ provider: 'minimax-cn', model: 'MiniMax-M1', reason: 'poll' });
-    assert.equal(other.snapshot.windows[0].usedPercent, 25);
+    assert.equal(other.snapshot.windows[0].usedPercent, 75);
     assert.equal(other.snapshot.windows.length, 1, 'no weekly counters → no weekly window');
 
     // 6. data.remains[] shape (remain_total / remain_time)
@@ -1235,7 +1236,7 @@ test('Antigravity: read-only keychain token, in-memory refresh and per-model-gro
     const regSwitch = new QuotaRegistryService({ settingsStore: storeB, env: { ANTIGRAVITY_ACCESS_TOKEN: keychainB }, fetchImpl: tracking });
     const switched2 = await regSwitch.getQuota({ provider: 'antigravity', model: 'gemini-4-neon', reason: 'manual' });
     assert.equal(switched2.snapshot.status, 'ok', switched2.snapshot.statusMessage);
-    assert.equal(calls.filter((c) => c.url.endsWith('v1internal:loadCodeAssist')).length, 2, 'exactly one rejected attempt, then one retry');
+    assert.equal(calls.filter((c) => c.url.endsWith('v1internal:loadCodeAssist')).length, 1, 'fingerprint-isolated cache skips stale account A token immediately');
     assert.ok(calls.some((c) => c.url === 'https://oauth2.googleapis.com/token' && /refresh_token=refresh-account-b/.test(c.body)), 'the new sign-in was refreshed');
     assert.equal(calls.filter((c) => c.url.endsWith('v1internal:retrieveUserQuotaSummary')).length, 1);
     assert.equal(calls.filter((c) => c.url.endsWith('v1internal:retrieveUserQuotaSummary'))[0].auth, 'Bearer ya29.fresh-account-b');

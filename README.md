@@ -6,17 +6,23 @@
 
 DeepSeek Harness（DSH）综合用量额度与交互状态栏插件。
 
-A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected model next to the model picker, a live generation-speed estimate, clickable Speed / Token / Tool dashboards and a template status bar — with quota adapters for ZCode / BigModel, DeepSeek, OpenAI Codex, Anthropic Claude, Google Antigravity, GitHub Copilot, Gemini, MiniMax, Kimi, OpenRouter and more, automatic routing for all 42 DSH providers (local usage statistics where no public quota API exists), and NewAPI / Sub2API / CPA relays.
+A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected model next to the model picker, a live generation-speed estimate, clickable Speed / Token / Tool dashboards (bars colored per model) and a template status bar. Reset cards are redeemed only by hand after a two-step confirmation, or by an opt-in rule that is off by default. Quota adapters for ZCode / BigModel, DeepSeek, OpenAI Codex, Anthropic Claude, Google Antigravity, GitHub Copilot, Gemini, MiniMax, Kimi, OpenRouter and more, automatic routing for all 42 DSH providers (local usage statistics where no public quota API exists), and NewAPI / Sub2API / CPA relays.
 
 > **参考致谢**：本插件在状态栏模板语法与交互设计上参考了 [`MannixHu/dsh-statusbar-config`](https://github.com/MannixHu/dsh-statusbar-config) 与 [`zcode-token-usage-statusbar`](https://github.com/xhwxt/zcode-token-usage-statusbar)（及 [`ByteRax/zcode-token-usage-statusbar`](https://github.com/ByteRax/zcode-token-usage-statusbar)），针对 DeepSeek Harness 0.2.x 原生 Cordis 架构全新实现，零外部运行依赖。
 
 ## 界面预览
 
-![实时套餐用量与余量 · 按模型自动切换](assets/screenshot-1-quota.png)
+![实时套餐用量与余量 · 重置卡经二次确认后可手动使用](assets/screenshot-1-quota.png)
 
-![生成速度日历热力图 · Token 与工具明细](assets/screenshot-2-speed.png)
+![生成速度 · 请求柱图按模型分色，与模型列表、图例同色](assets/screenshot-2-speed.png)
+
+![Token 用量 · 按日按模型堆叠，悬停查看各模型占比](assets/screenshot-4-tokens.png)
+
+![自动使用重置卡 · 规则驱动，默认关闭](assets/screenshot-5-autoredeem.png)
 
 ![全量对接 42 家 DSH 供应商与 NewAPI / CPA 中转](assets/screenshot-3-providers.png)
+
+> 以上均由插件的真实界面组件渲染：额度卡片与供应商的登录状态为示意数据，仪表盘里的统计数字来自本机会话日志。
 
 ## 安装
 
@@ -39,7 +45,7 @@ A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected m
 - 本机登录文件，自动发现可在设置中关闭：`~/.zcode/v2/credentials.json`、`~/.codex/auth.json`、`~/.claude/.credentials.json`、`~/.gemini/oauth_creds.json`、`~/.workbuddy/workbuddy.db`（先复制到临时目录再读）；Antigravity 的登录令牌只从系统钥匙串读取（Windows 下仅调用 `CredReadW`）。
 
 **写入哪些文件**
-- 只写插件自己的数据目录 `$DSH_HOME/storages/dsh-quota-statusbar/`：`settings.json`（不含任何密钥）与报错时生成的 `issue-reports/*.md`（自动脱敏）。不会修改任何 CLI 的登录文件，也不会写回系统钥匙串。
+- 只写插件自己的数据目录 `$DSH_HOME/storages/dsh-quota-statusbar/`：`settings.json`（不含任何密钥）、开启自动核销后产生的 `auto-redeem-history.json`，以及报错时生成的 `issue-reports/*.md`（自动脱敏）。不会修改任何 CLI 的登录文件，也不会写回系统钥匙串。
 
 **接口访问控制**
 - 插件在 DSH 自带的 Web 服务上注册 `/quota-statusbar/api/*` 路由，供插件自己的界面同源调用。每条路由都显式声明 `auth: 'required'`：请求先由 DSH 宿主认证，处理器收到的是宿主准入的 Peer。
@@ -49,7 +55,13 @@ A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected m
 **连接哪些外部服务**
 - 各供应商的官方额度 / 余额接口（只携带你自己的 Key）；配置了代理或自定义 HTTP 适配器时，还会连接你填写的地址。
 - Antigravity 的访问令牌过期时会调用 `oauth2.googleapis.com` 刷新，新令牌只保存在内存里。适配器内置了 Antigravity 安装包自带的 Google OAuth「安装型应用」客户端 ID 与客户端密钥：它们是公开常量（随每一份 Antigravity 安装分发，Google 的安装型应用密钥按设计不作为保密信息），不是本插件或任何用户的私密凭据，只用于在本机刷新你自己的登录令牌；Oh My Pi 适配器会在本机执行官方命令 `omp usage --json`（不接受自定义可执行文件路径）。
-- 所有额度与重置卡查询均为只读：插件不会消耗额度，也不会使用或兑换重置卡。
+- 所有额度与重置卡查询均为只读。唯一的例外是你主动确认的「使用重置卡」，见下文。
+
+**重置卡核销**（插件里唯一会改变账户状态的操作）
+- 支持范围：ZCode / BigModel 重置卡与 Codex 重置券。其余供应商的重置卡信息只展示、不核销。
+- **手动使用**：在额度浮层里点「使用 5 时卡 / 使用周卡」，再点「确认使用？（不可撤销）」才会发出请求，5 秒内未确认自动取消。BigModel 走 ZCode 官方接口 `zcode.z.ai/api/v1/coding-plan/reset/use`，由服务端选择最早到期的一张，因此需要本机已登录 ZCode（同时具备 OAuth 访问令牌与 `zcodejwttoken`）；只有 API Key 的账号能看到卡片，但不能在插件内使用。
+- **自动使用（可选，默认关闭）**：在设置卡片里按规则触发——指定窗口的剩余额度 ≤ 阈值、且距自然重置不少于 N 分钟时自动使用 1 张。开启或修改已开启的规则都需要二次确认；有冷却时间、每日上限、每个窗口周期最多 2 次失败、每日最多 5 次失败与指数退避；只根据刚拉取到的新数据判断，不拿缓存烧卡。请求超时等无法确认结果的情况，重试时复用同一个幂等键，避免重复扣卡。每次尝试都记入 `auto-redeem-history.json`，设置卡片里可查看成功与失败的原因。
+- **Agent 工具无权核销**：`quota_statusbar` 工具没有核销动作，也不能读写自动核销规则。
 
 ## 核心功能
 
@@ -70,7 +82,7 @@ A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected m
      - **Antigravity (`antigravity`)** — 只读系统钥匙串中的登录令牌（或 Antigravity 运行时的本地接口），显示 Gemini 与 Claude/GPT 两组模型的 5 小时 / 周窗口
      - **Gemini (`gemini`)** / **Grok (`grok`)** / **Oh My Pi (`oh-my-pi`)** / **WorkBuddy (`workbuddy`)** — Gemini Code Assist 按模型的额度桶；Grok 在配置 Management Key + team_id 后读取官方账务；Oh My Pi 通过官方 `omp usage --json`；WorkBuddy 读取本机消费记录。均支持自定义端点、脚本覆写与零代码 HTTP 拓展
    - **缺 Key 明确提示**：拉取额度前会先检查对应凭据；未配置时胶囊显示「待配置」，浮层会直接列出需要填写的 `QUOTA_*` 凭据名、可用的环境变量名以及该厂家的获取方式（例如 `未配置 MiniMax 凭据（凭据名 QUOTA_MINIMAX_API_KEY），或设置环境变量 $MINIMAX_API_KEY / $MINIMAX_CODING_API_KEY…`）。
-   - **重置卡 / 重置券统一展示**：ZCode 重置卡、Codex 重置券（含每张的到期时间）、Claude 限额重置（Limit resets 与每周会话重置）在胶囊与悬浮卡片中统一显示可用张数、类型与最早到期时间；全部为只读查询，绝不自动使用。
+   - **重置卡 / 重置券统一展示**：ZCode 重置卡、Codex 重置券（含每张的到期时间）、Claude 限额重置（Limit resets 与每周会话重置）在胶囊与悬浮卡片中统一显示可用张数、类型与最早到期时间。ZCode 与 Codex 的卡片可在浮层里经二次确认后手动使用，也可配置默认关闭的自动使用规则，边界与保护措施见上方「重置卡核销」。
    - **Key 有效但没有套餐也会说清楚**：例如 MiniMax 按量付费 Key 未订阅 M Plan（官方错误码 `2062`）时不再显示「查询失败」，而是明确提示原因并改为展示本机用量；Kimi 非会员 Key 会标明显示的是 Moonshot 按量付费钱包余额（含现金 / 代金券分项）。
    - **可选 HTTP 代理**：设置卡片可填写代理地址（如 `http://127.0.0.1:10808`；留空则直连并自动读取系统 `HTTPS_PROXY`），用于 Codex / Claude / OpenRouter 等海外额度接口；「代理直连（绕过）域名」默认让国内官方域名直连，并自动合并系统 `NO_PROXY`。
    - **报错自动生成 Issue 日志**：额度查询失败（解析错误、网络错误、鉴权失败、限流）时，在插件数据目录的 `issue-reports/` 下生成一份可直接粘贴到仓库开 Issue 的 Markdown，包含环境、适配器、凭据来源名称、逐条请求记录与脱敏后的上游响应、复现步骤。额度卡片的报错区会标明日志位置，并提供「复制报告 / 复制路径」按钮；同类错误 24 小时内合并并累计次数，凭据与账号标识自动脱敏，可在设置中关闭。
@@ -79,8 +91,8 @@ A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected m
    - 默认展示可按需开关的精简短胶囊（`⚡ 速度·首字` | `💬 入/出·缓存` | `⏱ 轮步·耗时` | `📅 今日` | `🔧 工具·报错` | `⚙`）：
      - **实时生成速度**：模型生成过程中，速度胶囊显示按流式字符速率实时估算的 tok/s（带 `≈` 标记并轻微脉动，约每 250 毫秒刷新）；「字符→token」的比例由本会话已完成步骤的真实 token 数自校准，每步完成后自动切回精确值。数据经 SSE 推送，无法流式传输的部署自动回退为短轮询。
      - **Token 速度支持「最近单次 / 会话均速」切换**（默认 **最近单次**，可在设置卡片或底部 `⚙` 一键切换，悬停提示同时显示实时估算、最近单次与本会话均速）。
-     - 点击 `⚡ 速度` → 打开「生成速度」仪表盘弹窗（支持最近/会话/项目/全部 × 今天/近7天/本月/全部、模型颜色点筛选、均速与模型占比分布、**本月日均生成速度月历热力图**与**请求速度趋势图**切换）。
-     - 点击 `💬` / `📅` / `📁` → 打开「Token 用量明细」弹窗（总消耗、缓存命中率、模型分解与按日柱状图）。
+      - 点击 `⚡ 速度` → 打开「生成速度」仪表盘弹窗（支持最近/会话/项目/全部 × 今天/近7天/本月/全部、模型颜色点筛选、均速与模型占比分布、**本月日均生成速度月历热力图**与**请求速度柱图**切换；柱子的高度是速度，颜色对应模型，图下带图例）。
+      - 点击 `💬` / `📅` / `📁` → 打开「Token 用量明细」弹窗（总消耗、缓存命中率、模型分解与**按日按模型堆叠的柱状图**）。两个面板里同一个模型始终是同一种颜色，同一视图内不会撞色。
      - 点击 `🔧` → 打开「工具调用与耗时」弹窗（总调用、失败数、成功率与工具耗时排行）。
      - 点击 `⚙` → 打开底部快捷开关浮层，即时勾选底部显示项、已用/余量口径与速度口径。
    - 也支持填写 `${变量}` 模板切换为单行自定义文本模式（兼容 `dsh-statusbar-config` 全部变量并新增生成中实时跟随的 `${tps}`、`${tpsLatest}` `${tpsAvg}` `${model}` `${provider}` `${plan}` `${tier}` `${resetCards}` `${quota}` `${quota5h}` `${quota7d}` `${remain5h}` `${remain7d}` `${balance}`）。
@@ -93,10 +105,10 @@ A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected m
 
 | 厂家 / 适配器 | 余量 / 余额 | Token 与首字 (TTFT) | 凭据要求 |
 | --- | --- | --- | --- |
-| ZCode / BigModel (`zcode-bigmodel`) | ✅ 5 小时 + 本周窗口 + 套餐有效期（已实测） | ✅ 来自 DSH 会话日志 | `ZAI_CODING_CN_API_KEY` 或 ZCode 本机 OAuth |
+| ZCode / BigModel (`zcode-bigmodel`) | ✅ 5 小时 + 本周窗口 + 套餐有效期（已实测）+ **重置卡**（可手动或按规则自动使用，需本机 ZCode 登录态） | ✅ 来自 DSH 会话日志 | `ZAI_CODING_CN_API_KEY` 或 ZCode 本机 OAuth |
 | DeepSeek (`deepseek`) | ✅ API Key 余额 / ✅ 账号登录充值+赠送钱包（两者同时配置时按当前路由精确分流，单配其一自动回落） | ✅ | `DEEPSEEK_API_KEY` / DeepSeek 账号登录 |
 | OpenRouter (`openrouter`) | ✅ `/api/v1/key` 的 Key 限额（每日/周/月重置）、累计用量与免费模型每日请求；Management Key 另取 `/api/v1/credits` 账户余额 | ✅ | 自动复用 DSH `OPENROUTER_API_KEY` |
-| SiliconFlow (`siliconflow`) | ✅ `/v1/user/info` 账户余额（国内站 ¥）。注意：官方已公告该接口废弃、替代接口尚未上线；国际站已返回 410，届时自动改为展示本机用量 | ✅ | `SILICONFLOW_API_KEY` |
+| SiliconFlow (`siliconflow`) | ℹ️ 官方已于 2026-08-14 停用 `/v1/user/info` 余额接口（国内站与国际站均是），且暂无替代的公开余额接口；现在展示本机用量 | ✅ | `SILICONFLOW_API_KEY` |
 | OpenCode / OpenCode Go (`opencode`) | ✅ 官方 `/inference/go/v1/usage` 的滚动 5 小时 / 周 / 月窗口（旧版 `/zen/go/v1/usage` 与控制台接口作回落） | ✅ | 自动复用 DSH `OPENCODE_API_KEY` |
 | StepFun (`stepfun`) | ✅ `/step_plan/v1/usage` 的月度 Credit 池、加油包与有效期；未订阅时回落 `/v1/accounts` 按量余额 | ✅ | `STEPFUN_API_KEY` |
 | Ollama Cloud (`ollama`) | ✅ `/api/balance`：新套餐的月度额度与周期、旧套餐的 5h·7d 窗口，以及已购买 credits | ✅ | `OLLAMA_API_KEY` |
@@ -106,7 +118,7 @@ A DeepSeek Harness (DSH) plugin that shows the remaining quota of the selected m
 | NewAPI / OneAPI / Sub2API / CPA (`custom:*` 与 DSH 自定义 API) | ✅ 内置 `newapi`（`/api/usage/token` + OpenAI 账单回落）、`sub2api`（`/v1/usage`）、`cpa`（`/quota/credentials` + `/v0/management/usage`）与 `auto` 自动探测 | ✅ | 直接复用 DSH「设置 → 模型」的 Base URL 与 API Key，或在拓展页手动配置 |
 | 其余全部 DSH 第三方提供商（共 42 家：Groq / Mistral / Together / Fireworks / Cerebras / Bedrock / Azure / Vertex / NVIDIA / HuggingFace / Cloudflare / Vercel AI Gateway / Qwen Token Plan / Xiaomi MiMo / OpenAI / Anthropic API Key 等） | 🔄 自动同步 DSH 凭据与地址：若指向中转站自动探测余额；纯推理官方站展示本机 DSH 实时用量（`telemetry` 态） | ✅ | 自动复用 DSH「设置 → 模型」中对应的 `apiKeyEnv` |
 | 全部 4 种 DSH 自定义模型 API 协议（`openai-completions`、`openai-responses`、`anthropic-messages`、`google-generative-ai`） | ✅ 自动复用 DSH Base URL 与 Key 探测中转余额；纯推理网关展示协议标识与本机 DSH 实时用量 | ✅ | 自动复用 DSH「设置 → 模型」配置，零重复填 Key |
-| Codex (`codex`) | ✅ ChatGPT 速率窗口（Free 月度 / Plus 5h+周 / Pro 单周）+ **重置券**张数与到期时间（需可达 `chatgpt.com`） | ✅ | `~/.codex/auth.json` 或 `QUOTA_CODEX_OAUTH_TOKEN` |
+| Codex (`codex`) | ✅ ChatGPT 速率窗口（Free 月度 / Plus 5h+周 / Pro 单周）+ **重置券**张数与到期时间，可手动或按规则自动使用（需可达 `chatgpt.com`） | ✅ | `~/.codex/auth.json` 或 `QUOTA_CODEX_OAUTH_TOKEN` |
 | Claude (`claude`) | ✅ Pro / Max 5x·20x / Team 的 5h、7d、Sonnet、Opus、OAuth 应用窗口 + **限额重置**（Limit resets，含每周会话重置） | ✅ | `~/.claude/.credentials.json` 或 `QUOTA_CLAUDE_OAUTH_TOKEN` |
 | MiniMax (`minimax`) | ✅ M Plan 5 小时 / 每周窗口（按模型分行、按模型分缓存）；未订阅的按量付费 Key → 明确提示 + 本机用量，配置 Admin Key 后显示 `/v1/admin/balance` 钱包余额 | ✅ | `MINIMAX_API_KEY` / `MINIMAX_CN_API_KEY`；余额另需 `MINIMAX_ADMIN_API_KEY`（国际站 `MINIMAX_IO_ADMIN_API_KEY`） |
 | Kimi (`kimi`) | ✅ Kimi Code 5 小时 / 周 / 月窗口（两种返回形态）+ 加油包余额；非会员 Key 回落 Moonshot 按量余额（国内 `.cn` / 国际 `.ai`） | ✅ | `KIMI_CODING_API_KEY` / `MOONSHOT_API_KEY` |
@@ -171,3 +183,20 @@ export function apply(ctx) {
   ctx.effect(() => ctx.quotaStatusbar.registerAdapter(myAdapter));
 }
 ```
+
+#### 可选：让自定义适配器的重置卡可以在插件内使用
+
+适配器的 `fetch()` 在结果里返回 `resetCards`（`{ available, cards: [{ id, recordId, kind, resetType, grantType, expireAt, available }], canRedeem: true }`），并实现 `redeemResetCard`，额度浮层就会出现「使用」按钮：
+
+```js
+// Only reached from the UI's two-step confirmation or from an auto-redeem rule the user confirmed.
+myAdapter.redeemResetCard = async (runtime, source, { cardId, resetType, grantType, requestId, signal }) => {
+  // `requestId` is the idempotency key. After a failure whose outcome is unknown (timeout,
+  // connection reset) a retry reuses the same value, so the provider can deduplicate it.
+  await callProviderRedeem(runtime, source, { cardId, resetType, requestId });
+  return { ok: true, cardId, resetType, message: '重置卡已使用', messageEn: 'Reset card redeemed' };
+  // On rejection throw an error carrying a quota code, e.g. quotaError('redeem_rejected', message).
+};
+```
+
+零代码的 HTTP 适配器（方式一）只展示重置卡，不提供核销。

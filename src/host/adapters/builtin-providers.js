@@ -74,6 +74,17 @@ function isOfficialBaseUrl(rawUrl, officialHosts) {
   }
 }
 
+/** Strict hostname match helper (avoids substring spoofing like `https://evil.com/?minimax.io`). */
+function urlMatchesHostSuffix(rawUrl, suffixes) {
+  if (!rawUrl || !String(rawUrl).trim()) return false;
+  try {
+    const h = new URL(String(rawUrl).trim()).hostname.toLowerCase();
+    return suffixes.some((suffix) => h === suffix || h.endsWith(`.${suffix}`));
+  } catch {
+    return false;
+  }
+}
+
 function parseCurrency(val, hint = 'CNY') {
   const n = toNumber(val);
   if (n !== null) return { amount: round2(n), currency: hint };
@@ -437,16 +448,25 @@ export function enrichCodexResetCards(summary, detail, now = Date.now()) {
   const recentlyExpired = list.map(expiryOf).filter((ms) => Number.isFinite(ms) && ms <= now && ms >= weekAgo).sort((a, b) => b - a);
   return {
     ...summary,
+    canRedeem: usable.some((c) => Boolean(c.id)),
     nextExpireAt: usable.length ? Math.min(...usable.map(expiryOf)) : summary.nextExpireAt,
     recentExpiredCount: recentlyExpired.length,
     latestExpiredAt: recentlyExpired[0] ?? null,
-    cards: list.map((c) => ({
-      id: String(c.id || ''),
-      label: String(c.reset_type || ''),
-      resetsLeft: c.status === 'available' && expiryOf(c) > now ? 1 : 0,
-      expiresAt: Number.isFinite(expiryOf(c)) ? expiryOf(c) : null,
-      status: String(c.status || ''),
-    })),
+    cards: list.map((c) => {
+      const id = String(c.id || '');
+      const exp = expiryOf(c);
+      const available = c.status === 'available' && exp > now;
+      return {
+        id,
+        recordId: id,
+        resetType: String(c.reset_type || 'CODEX'),
+        label: String(c.reset_type || ''),
+        available,
+        resetsLeft: available ? 1 : 0,
+        expiresAt: Number.isFinite(exp) ? exp : null,
+        status: String(c.status || ''),
+      };
+    }),
   };
 }
 
@@ -646,6 +666,44 @@ export const codexAdapter = {
       noteEn: 'Codex OAuth subscription pool (windows & reset credits adapt to Free/Plus/Pro/Team tier). Click chip to refresh.',
       fetchedAt: now,
     });
+  },
+
+  /**
+   * Redeem one Codex rate-limit reset credit (`POST /backend-api/wham/rate-limit-reset-credits/consume`).
+   * Only invoked from explicit UI two-click confirmation (never exposed to Agent tools).
+   */
+  async redeemResetCard(runtime, source, { cardId = '', requestId, signal } = {}) {
+    if (!source || !source.token) {
+      throw quotaError('unconfigured', '缺少 Codex 登录凭据，无法使用重置卡');
+    }
+    const cleanRequestId = String(requestId || '').trim();
+    if (!cleanRequestId) {
+      throw quotaError('unsupported', '缺少幂等 requestId');
+    }
+    const cleanCardId = String(cardId || '').trim();
+    const headers = {
+      authorization: `Bearer ${source.token}`,
+      'content-type': 'application/json',
+      originator: 'codex_cli_rs',
+      'OAI-Product-Sku': 'CODEX',
+    };
+    if (source.accountId) headers['ChatGPT-Account-Id'] = source.accountId;
+    const payload = { redeem_request_id: cleanRequestId };
+    if (cleanCardId) payload.credit_id = cleanCardId;
+    await fetchJson(`${source.baseUrl}/backend-api/wham/rate-limit-reset-credits/consume`, {
+      method: 'POST',
+      headers,
+      body: payload,
+      signal,
+      fetchImpl: runtime.fetchImpl,
+    });
+    return {
+      ok: true,
+      adapterId: this.id,
+      cardId: cleanCardId,
+      message: 'Codex 重置卡已使用，额度窗口已刷新',
+      messageEn: 'Codex reset credit redeemed; quota window refreshed',
+    };
   },
 };
 
@@ -981,7 +1039,7 @@ function pickFirst(obj, keys, parser) {
  * invented from a missing / zero total: the Coding Plan endpoint lists speech,
  * video and image rows with total_count = 0, which used to render as "100% used".
  */
-function minimaxMetric(row, prefixes) {
+function minimaxMetric(row, prefixes, { usageCountIsRemaining = true } = {}) {
   for (const p of prefixes) {
     const used = pickFirst(row, [`${p}used_percent`, `${p}usage_percent`, `${p}used_percentage`], toPercentNumber);
     if (used !== null) return { usedPercent: clampPct(used) };
@@ -989,12 +1047,28 @@ function minimaxMetric(row, prefixes) {
     if (remaining !== null) return { usedPercent: clampPct(100 - remaining) };
     const total = pickFirst(row, [`${p}total_count`, `${p}remain_total`], toNumber);
     if (total !== null && total > 0) {
-      const usedCount = pickFirst(row, [`${p}usage_count`, `${p}used_count`], toNumber);
-      if (usedCount !== null) return { usedPercent: clampPct((usedCount / total) * 100), used: usedCount, total };
-      const remainingCount = pickFirst(row, [`${p}remaining_count`, `${p}remain_count`, `${p}remain_time`], toNumber);
-      if (remainingCount !== null) {
-        const usedN = Math.max(0, total - remainingCount);
-        return { usedPercent: clampPct((usedN / total) * 100), used: usedN, total };
+      // Explicit `used_count` is always consumed count.
+      const usedCount = pickFirst(row, [`${p}used_count`], toNumber);
+      if (usedCount !== null) return { usedPercent: clampPct((usedCount / total) * 100), used: usedCount, remaining: Math.max(0, total - usedCount), total };
+      // Explicit remaining-named fields are always remaining count.
+      const explicitRemaining = pickFirst(row, [`${p}remaining_count`, `${p}remain_count`, `${p}remain_time`], toNumber);
+      if (explicitRemaining !== null) {
+        const clampedRem = Math.max(0, explicitRemaining);
+        const usedN = Math.max(0, total - clampedRem);
+        return { usedPercent: clampPct((usedN / total) * 100), used: usedN, remaining: clampedRem, total };
+      }
+      // MiniMax endpoint quirk: `usage_count` is REMAINING on `coding_plan/remains`,
+      // but USED on the fallback `/v1/token_plan/remains` endpoint.
+      const usageCount = pickFirst(row, [`${p}usage_count`], toNumber);
+      if (usageCount !== null) {
+        if (usageCountIsRemaining) {
+          const clampedRem = Math.max(0, usageCount);
+          const usedN = Math.max(0, total - clampedRem);
+          return { usedPercent: clampPct((usedN / total) * 100), used: usedN, remaining: clampedRem, total };
+        }
+        const clampedUsed = Math.max(0, usageCount);
+        const remN = Math.max(0, total - clampedUsed);
+        return { usedPercent: clampPct((clampedUsed / total) * 100), used: clampedUsed, remaining: remN, total };
       }
     }
   }
@@ -1016,10 +1090,10 @@ function collectMinimaxRows(body) {
 }
 
 /** Pick the row that matches the active model, then the chat / general pool, then any row with real data. */
-function selectMinimaxRow(entries, activeModel) {
+function selectMinimaxRow(entries, activeModel, opts = {}) {
   const norm = (v) => String(v || '').trim().toLowerCase();
   const nameOf = (entry) => norm(entry.row[entry.nameKey]);
-  const usable = (entry) => entry !== undefined && minimaxMetric(entry.row, MINIMAX_INTERVAL_PREFIXES) !== null;
+  const usable = (entry) => entry !== undefined && minimaxMetric(entry.row, MINIMAX_INTERVAL_PREFIXES, opts) !== null;
   const ordered = [];
   const am = norm(activeModel);
   if (am) {
@@ -1037,7 +1111,7 @@ function selectMinimaxRow(entries, activeModel) {
   return entries.find(usable) || null;
 }
 
-function buildMinimaxWindows(entry) {
+function buildMinimaxWindows(entry, opts = {}) {
   const { row } = entry;
   const windows = [];
   const spanSec = (startKey, endKey) => {
@@ -1046,7 +1120,7 @@ function buildMinimaxWindows(entry) {
     return s !== null && e !== null && e > s ? (e - s) / 1000 : null;
   };
 
-  const interval = minimaxMetric(row, MINIMAX_INTERVAL_PREFIXES);
+  const interval = minimaxMetric(row, MINIMAX_INTERVAL_PREFIXES, opts);
   if (interval) {
     const meta = classifyRateWindow(spanSec('start_time', 'end_time'), 'fiveHour');
     windows.push(makeWindow({
@@ -1057,6 +1131,7 @@ function buildMinimaxWindows(entry) {
       labelEn: meta.labelEn,
       usedPercent: interval.usedPercent,
       used: interval.used,
+      remaining: interval.remaining,
       total: interval.total,
       resetsAt: row.end_time ?? null,
     }));
@@ -1064,7 +1139,7 @@ function buildMinimaxWindows(entry) {
 
   const weeklyStatus = toNumber(row.current_weekly_status ?? row.weekly_status);
   const weekly = weeklyStatus === null || weeklyStatus === 1
-    ? minimaxMetric(row, MINIMAX_WEEKLY_PREFIXES)
+    ? minimaxMetric(row, MINIMAX_WEEKLY_PREFIXES, opts)
     : null;
   if (weekly) {
     const meta = classifyRateWindow(spanSec('weekly_start_time', 'weekly_end_time'), 'weekly');
@@ -1075,6 +1150,9 @@ function buildMinimaxWindows(entry) {
       label: meta.label,
       labelEn: meta.labelEn,
       usedPercent: weekly.usedPercent,
+      used: weekly.used,
+      remaining: weekly.remaining,
+      total: weekly.total,
       resetsAt: row.weekly_end_time ?? row.week_end_time ?? null,
     }));
   }
@@ -1231,7 +1309,7 @@ export const minimaxAdapter = {
     const official = isOfficialBaseUrl(override.baseUrl, ['api.minimaxi.com', 'api.minimax.cn', 'api.minimax.io', 'www.minimaxi.com', 'www.minimax.io']);
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
     const pLower = String(matchCtx.providerId || '').toLowerCase();
-    const isGlobal = pLower === 'minimax' || String(dshProfile?.baseURL || '').includes('minimax.io');
+    const isGlobal = pLower === 'minimax' || urlMatchesHostSuffix(dshProfile?.baseURL, ['minimax.io']);
     const site = isGlobal ? MINIMAX_SITES.global : MINIMAX_SITES.cn;
     const orderedEnv = isGlobal
       ? ['MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_CODING_API_KEY']
@@ -1291,6 +1369,9 @@ export const minimaxAdapter = {
       const msg = sanitizeUpstreamMessage(baseResp?.status_msg);
       if (code !== null && code !== 0) {
         // Account-level answers are identical on every official host: stop here.
+        if (code === 2062 && /rate|limit|频繁|限流/i.test(msg)) {
+          throw quotaError('rate_limited', `MiniMax ${code}${msg ? ` ${msg}` : ''}`);
+        }
         if (MINIMAX_NO_PLAN_CODES.has(code)) {
           return buildMiniMaxNoPlanSnapshot(this, runtime, source, site, matchCtx, { code, msg }, signal, now);
         }
@@ -1301,8 +1382,9 @@ export const minimaxAdapter = {
         continue;
       }
 
-      const entry = selectMinimaxRow(collectMinimaxRows(body), matchCtx?.modelId);
-      const windows = entry ? buildMinimaxWindows(entry) : [];
+      const metricOpts = { usageCountIsRemaining: !url.includes('/token_plan/remains') };
+      const entry = selectMinimaxRow(collectMinimaxRows(body), matchCtx?.modelId, metricOpts);
+      const windows = entry ? buildMinimaxWindows(entry, metricOpts) : [];
       if (windows.length > 0) {
         return buildStatusSnapshot(this, {
           status: 'ok',
@@ -1371,7 +1453,7 @@ export const kimiAdapter = {
       const pLower = String(matchCtx.providerId || '').toLowerCase();
       // Kimi Code has a regional origin (api.kimi.ai) with its own keys and balances.
       const international = pLower === 'moonshotai' || /kimi[-_.]?(ai|intl|international)/.test(pLower)
-        || /kimi\.ai|moonshot\.ai/.test(String(dshProfile?.baseURL || ''));
+        || urlMatchesHostSuffix(dshProfile?.baseURL, ['kimi.ai', 'moonshot.ai']);
       return {
         token: cred.token,
         source: cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`,
@@ -1552,8 +1634,12 @@ export const copilotAdapter = {
       const candidates = [
         path.join(os.homedir(), '.config', 'github-copilot', 'hosts.json'),
         path.join(os.homedir(), '.config', 'github-copilot', 'apps.json'),
-        path.join(process.env.LOCALAPPDATA || '', 'github-copilot', 'hosts.json'),
-        path.join(process.env.LOCALAPPDATA || '', 'github-copilot', 'apps.json'),
+        ...(process.env.LOCALAPPDATA
+          ? [
+              path.join(process.env.LOCALAPPDATA, 'github-copilot', 'hosts.json'),
+              path.join(process.env.LOCALAPPDATA, 'github-copilot', 'apps.json'),
+            ]
+          : []),
       ];
       for (const file of candidates) {
         const d = readJsonSafe(file);
@@ -1905,7 +1991,12 @@ export const grokAdapter = {
       baseUrl: (override.baseUrl || '').replace(/\/+$/, ''),
       source: cred ? (cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`) : 'custom-endpoint',
       fingerprint: cred ? cred.fingerprint : `grok:${sha16(override.baseUrl)}`,
-      managementKey: Boolean(cred && /management/i.test(String(cred.ref))),
+      managementKey: Boolean(
+        cred && (
+          /management/i.test(String(cred.ref))
+          || (override.credentialRef && cred.ref === override.credentialRef && (override.extra?.teamId || runtime.env?.XAI_TEAM_ID))
+        ),
+      ),
     };
   },
 
@@ -2208,7 +2299,7 @@ export const siliconflowAdapter = {
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred) return null;
     const rawBase = override.baseUrl || dshProfile?.baseURL || 'https://api.siliconflow.cn';
-    const isGlobal = rawBase.includes('siliconflow.com');
+    const isGlobal = urlMatchesHostSuffix(rawBase, ['siliconflow.com']);
     const origin = isGlobal ? 'https://api.siliconflow.com' : 'https://api.siliconflow.cn';
     return {
       token: cred.token,
@@ -2241,10 +2332,10 @@ export const siliconflowAdapter = {
           plan: { productName: 'SiliconFlow', version: '', level: '', validEnd: '', renewAt: '' },
           coverage: `SiliconFlow (${source.origin})`,
           coverageEn: `SiliconFlow (${source.origin})`,
-          statusMessage: 'SiliconFlow 该站点已下线 /v1/user/info 余额接口（HTTP 410），当前展示本机 DSH 实时统计用量',
-          statusMessageEn: 'SiliconFlow deprecated /v1/user/info on this host (HTTP 410); showing local DSH usage telemetry',
-          note: '该站点余额接口已下线，Token/速度由 DSH 本地实时统计（国内站 api.siliconflow.cn 仍可查询）。',
-          noteEn: 'Balance endpoint deprecated on this host; tokens & speed are tracked locally by DSH.',
+          statusMessage: 'SiliconFlow 已下线 /v1/user/info 余额接口（HTTP 410，2026-08-14 起全面停用），当前展示本机 DSH 实时统计用量',
+          statusMessageEn: 'SiliconFlow retired /v1/user/info on 2026-08-14 (HTTP 410); showing local DSH usage telemetry',
+          note: '官方已全面下线 /v1/user/info 且暂无替代公开余额接口，Token/速度由 DSH 本地实时统计。',
+          noteEn: 'Official /v1/user/info is retired with no public balance API replacement; tokens & speed are tracked locally by DSH.',
           telemetry: {
             protocol: 'openai-completions',
             protocolLabel: 'OpenAI Chat Completions',
@@ -2370,9 +2461,19 @@ export const opencodeAdapter = {
       }
     }
 
-    // 2. Last resort: the internal console status meters (undocumented, but exact to the micro-cent)
+    // 2. Last resort: legacy console status endpoint (note: relies on browser session cookies;
+    //    Bearer API keys usually receive 401/403 here).
     if (windows.length === 0) {
-      const st = await fetchJson('https://opencode.ai/console/api/go/status', { headers, signal, fetchImpl });
+      let st = null;
+      try {
+        st = await fetchJson('https://opencode.ai/console/api/go/status', { headers, signal, fetchImpl });
+      } catch (err) {
+        if (err?.quotaCode === 'caller_aborted' || signal?.aborted) throw err;
+        if (err?.quotaCode === 'auth_failed') {
+          throw quotaError('auth_failed', 'OpenCode Go 用量接口不可用（兜底 /console/api/go/status 仅支持浏览器会话 Cookie）');
+        }
+        throw err;
+      }
       const meters = st?.access?.meters;
       if (meters && typeof meters === 'object') {
         for (const [k, id, sZh, sEn, lZh, lEn] of [
@@ -2446,18 +2547,21 @@ export const stepfunAdapter = {
 
   async resolveSource(runtime, { matchCtx = {} } = {}) {
     const override = runtime.settings.providerOverrides?.[this.id] || {};
-    const official = isOfficialBaseUrl(override.baseUrl, ['api.stepfun.com']);
+    const official = isOfficialBaseUrl(override.baseUrl, ['api.stepfun.com', 'api.stepfun.ai']);
     const dshProfile = runtime.getDshProviderProfile?.(matchCtx.providerId);
     const refs = official
       ? [override.credentialRef, ownDshApiKeyEnv(runtime, this, matchCtx.providerId), this.credentialRef, ...this.defaultEnvRefs].filter(Boolean)
       : [override.credentialRef, this.credentialRef].filter(Boolean);
     const cred = await resolveFirstCredential(runtime, refs);
     if (!cred) return null;
+    const isGlobal = urlMatchesHostSuffix(override.baseUrl || dshProfile?.baseURL, ['stepfun.ai']);
+    const defaultOrigin = isGlobal ? 'https://api.stepfun.ai' : 'https://api.stepfun.com';
     return {
       token: cred.token,
       source: cred.source === 'env' ? `env (${cred.ref})` : `dsh (${cred.ref})`,
-      fingerprint: cred.fingerprint,
-      baseUrl: (override.baseUrl || 'https://api.stepfun.com').replace(/\/+$/, ''),
+      fingerprint: `${isGlobal ? 'ai' : 'cn'}:${cred.fingerprint}`,
+      baseUrl: (override.baseUrl || defaultOrigin).replace(/\/+$/, ''),
+      currency: isGlobal ? 'USD' : 'CNY',
     };
   },
 
@@ -2536,23 +2640,29 @@ export const stepfunAdapter = {
     }
 
     // No Step Plan on this key: fall back to the pay-as-you-go account balance.
+    // NOTE: In StepFun `/v1/accounts`, `balance` is the spendable balance, whereas
+    // `total_cash_balance` is cumulative historical deposits (NOT remaining cash).
     try {
       const acct = await fetchJson(`${source.baseUrl}/v1/accounts`, { headers, signal, fetchImpl });
       const a = acct?.data && typeof acct.data === 'object' && !Array.isArray(acct.data) ? acct.data : acct;
-      const cash = toNumber(a?.total_cash_balance ?? a?.cash_balance);
-      const voucher = toNumber(a?.total_voucher_balance ?? a?.voucher_balance);
+      const cash = toNumber(a?.cash_balance);
+      const voucher = toNumber(a?.voucher_balance);
+      const cumCash = toNumber(a?.total_cash_balance);
+      const totalVoucher = toNumber(a?.total_voucher_balance);
       const amount = toNumber(a?.balance) ?? ((cash !== null || voucher !== null) ? round2((cash ?? 0) + (voucher ?? 0)) : null);
       if (amount !== null) {
         const parts = [
           cash !== null ? { label: '现金余额', labelEn: 'Cash', amount: round2(cash) } : null,
           voucher !== null ? { label: '代金券', labelEn: 'Vouchers', amount: round2(voucher) } : null,
+          cash === null && cumCash !== null ? { label: '累计充值', labelEn: 'Total deposited', amount: round2(cumCash) } : null,
+          voucher === null && totalVoucher !== null ? { label: '累计代金券', labelEn: 'Total vouchers', amount: round2(totalVoucher) } : null,
         ].filter(Boolean);
         return buildStatusSnapshot(this, {
           status: 'ok',
           kind: 'balance',
           source: source.source,
           plan: { productName: 'StepFun 按量付费', tier: 'payg', tierLabel: 'PAYG', version: '', level: 'payg', validEnd: '', renewAt: '' },
-          balance: { amount: round2(amount), currency: 'CNY', note: 'PAYG', parts },
+          balance: { amount: round2(amount), currency: source.currency || 'CNY', note: 'PAYG', parts },
           coverage: 'StepFun 按量付费钱包余额（Step Plan 套餐窗口需订阅 Key）',
           coverageEn: 'StepFun pay-as-you-go wallet (Step Plan windows need a subscription key)',
           note: '该 Key 未订阅 Step Plan，显示的是按量付费账户余额（/v1/accounts）。单击胶囊立即刷新。',

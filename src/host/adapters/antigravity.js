@@ -48,10 +48,11 @@ const X_GOOG_API_CLIENT = 'gl-node/22.21.1';
  * refreshes cost several seconds, so a valid token is reused until it expires
  * and dropped immediately if Google rejects it (for example after an account switch).
  */
-const tokenCache = { accessToken: '', expiresAtMs: 0 };
+const tokenCache = { fingerprint: '', accessToken: '', expiresAtMs: 0 };
 
 /** Test seam: forget the in-memory access token. */
 export function resetTokenCache() {
+  tokenCache.fingerprint = '';
   tokenCache.accessToken = '';
   tokenCache.expiresAtMs = 0;
 }
@@ -156,6 +157,7 @@ function readWindowsCredentialBlob(target) {
     'if (-not [Dqs.CredMan]::CredReadW($target, 1, 0, [ref]$p)) { exit 2 }',
     'try {',
     `  $size = [System.Runtime.InteropServices.Marshal]::ReadInt32($p, ${is64 ? 32 : 24})`,
+    '  if ($size -le 0 -or $size -gt 1048576) { exit 3 }',
     `  $blob = [System.Runtime.InteropServices.Marshal]::ReadIntPtr($p, ${is64 ? 40 : 28})`,
     '  $bytes = New-Object byte[] $size',
     '  [System.Runtime.InteropServices.Marshal]::Copy($blob, $bytes, 0, $size)',
@@ -521,9 +523,10 @@ export const antigravityAdapter = {
 
     let accessToken = '';
     let usedCachedToken = false;
+    const cacheFp = String(source.fingerprint || 'local');
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (!accessToken) {
-        if (tokenCache.accessToken && tokenCache.expiresAtMs > now + 60_000) {
+        if (tokenCache.accessToken && tokenCache.fingerprint === cacheFp && tokenCache.expiresAtMs > now + 60_000) {
           accessToken = tokenCache.accessToken;
           usedCachedToken = true;
         } else {
@@ -543,6 +546,7 @@ export const antigravityAdapter = {
             expiresAtMs = refreshed.expiresAtMs;
           }
           if (expiresAtMs > now + 60_000) {
+            tokenCache.fingerprint = cacheFp;
             tokenCache.accessToken = accessToken;
             tokenCache.expiresAtMs = expiresAtMs;
           }
@@ -556,6 +560,7 @@ export const antigravityAdapter = {
       } catch (err) {
         if (err?.quotaCode !== 'auth_failed' || !usedCachedToken) throw err;
         // The cached token may belong to an account the user signed out of: drop it and retry once.
+        tokenCache.fingerprint = '';
         tokenCache.accessToken = '';
         tokenCache.expiresAtMs = 0;
         accessToken = '';

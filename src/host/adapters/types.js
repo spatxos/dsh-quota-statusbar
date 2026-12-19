@@ -25,7 +25,9 @@ function fetchViaHttpProxy(targetUrl, proxyUrl, { method = 'GET', headers = {}, 
     const target = new URL(targetUrl);
     const proxy = new URL(proxyUrl);
     const proxyHost = proxy.hostname;
-    const proxyPort = Number(proxy.port) || (proxy.protocol === 'https:' ? 443 : 80);
+    const isHttpsProxy = proxy.protocol === 'https:';
+    const proxyPort = Number(proxy.port) || (isHttpsProxy ? 443 : 80);
+    const proxyMod = isHttpsProxy ? https : http;
     const isHttpsTarget = target.protocol === 'https:';
     const targetPort = Number(target.port) || (isHttpsTarget ? 443 : 80);
 
@@ -65,7 +67,7 @@ function fetchViaHttpProxy(targetUrl, proxyUrl, { method = 'GET', headers = {}, 
       const payload = body !== undefined ? Buffer.from(typeof body === 'string' ? body : JSON.stringify(body), 'utf8') : null;
       if (payload) reqHeaders['content-length'] = String(payload.byteLength);
 
-      const mod = isHttpsTarget ? https : http;
+      const mod = isHttpsTarget ? https : proxyMod;
       const reqOpts = isHttpsTarget
         ? {
             method,
@@ -95,6 +97,7 @@ function fetchViaHttpProxy(targetUrl, proxyUrl, { method = 'GET', headers = {}, 
         res.on('data', (chunk) => {
           total += chunk.length;
           if (total > MAX_RESPONSE_BYTES) {
+            try { res.destroy(); } catch {}
             fail(quotaError('parse_error', 'response exceeds size limit'));
             return;
           }
@@ -125,7 +128,7 @@ function fetchViaHttpProxy(targetUrl, proxyUrl, { method = 'GET', headers = {}, 
       return;
     }
 
-    connectReq = http.request({
+    connectReq = proxyMod.request({
       host: proxyHost,
       port: proxyPort,
       method: 'CONNECT',

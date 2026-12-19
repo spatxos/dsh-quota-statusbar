@@ -26,6 +26,7 @@ import {
   officialAdapterIdForHost,
 } from './dsh-dynamic.js';
 import { ISSUE_REPORT_STATUSES } from '../issue-report.js';
+import { evaluateAutoRedeemRule, isUncertainRedeemFailure, makeAutoRequestId } from '../auto-redeem.js';
 import {
   buildStatusSnapshot,
   createTraceScope,
@@ -68,6 +69,7 @@ export class QuotaRegistryService {
     listLlmProviders,
     dropinDir,
     issueReporter,
+    autoRedeemHistory,
     fetchImpl = globalThis.fetch,
     env = process.env,
     now = () => Date.now(),
@@ -85,6 +87,8 @@ export class QuotaRegistryService {
     this.listLlmProviders = listLlmProviders;
     this.dropinDir = dropinDir || resolveDropinAdaptersDir(env);
     this.issueReporter = issueReporter || null;
+    this.autoRedeemHistory = autoRedeemHistory || null;
+    this.autoRedeemInflight = new Set();
     this.fetchImpl = fetchImpl;
     this.env = env;
     this.now = now;
@@ -522,7 +526,7 @@ export class QuotaRegistryService {
     }
   }
 
-  async _executeFetch(adapter, { cacheKey, matchCtx, force, isHover, signal }) {
+  async _executeFetch(adapter, { cacheKey, matchCtx, force, isHover, signal, skipAutoRedeem = false }) {
     const runtime = this.makeRuntime();
     const now = this.now();
     const ttlMs = (runtime.settings.refreshIntervalSec || 300) * 1000;
@@ -539,6 +543,12 @@ export class QuotaRegistryService {
       this.logger?.warn?.('dsh-quota-statusbar: resolveSource failed for %s: %s', adapter.id, err?.message || err);
     }
     if (source && typeof source.token === 'string') registerTraceSecret(source.token);
+    // Extra sign-in material an adapter carries for privileged calls (reset-card redemption).
+    if (source && source.redeemToken && typeof source.redeemToken === 'object') {
+      for (const value of [source.redeemToken.jwt, source.redeemToken.accessToken]) {
+        if (typeof value === 'string' && value) registerTraceSecret(value);
+      }
+    }
 
     if (!source) {
       const refText = adapter.credentialRef ? `（凭据名 ${adapter.credentialRef}）` : '';
@@ -572,14 +582,24 @@ export class QuotaRegistryService {
       // Adapters may return an error snapshot instead of throwing.
       this.attachIssueReport(snap, { adapter, matchCtx, source, trace, reason, settings: runtime.settings });
       const fetchedAt = snap.fetchedAt || now;
+      const isHealthy = snap.status === 'ok' || snap.status === 'telemetry';
+      const cacheTtl = isHealthy
+        ? ttlMs
+        : (ISSUE_REPORT_STATUSES.has(snap.status) ? ERROR_BACKOFF_MS[0] : Math.min(ttlMs, 60_000));
       this.cache.set(cacheKey, {
         snapshot: snap,
         fetchedAt,
-        expiresAt: fetchedAt + ttlMs,
+        expiresAt: fetchedAt + cacheTtl,
         lastHoverAt: isHover ? now : (prev?.lastHoverAt || 0),
-        errorCount: 0,
+        errorCount: isHealthy ? 0 : (prev?.errorCount || 0) + 1,
         fingerprint: source.fingerprint || '',
       });
+
+      if (!skipAutoRedeem && snap.status === 'ok' && !snap.stale) {
+        const refreshed = await this._maybeAutoRedeem({ adapter, cacheKey, matchCtx, source, snap, runtime, signal });
+        if (refreshed) return refreshed;
+      }
+
       return snap;
     } catch (err) {
       const code = err?.quotaCode || 'network_error';
@@ -639,6 +659,105 @@ export class QuotaRegistryService {
     }
   }
 
+  async _maybeAutoRedeem({ adapter, cacheKey, matchCtx, source, snap, runtime, signal }) {
+    const rule = runtime.settings?.autoRedeem;
+    if (!rule || rule.enabled !== true || !this.autoRedeemHistory) return null;
+    const nowMs = this.now();
+    const decision = evaluateAutoRedeemRule({
+      rule,
+      adapterId: adapter.id,
+      adapterSupportsRedeem: typeof adapter.redeemResetCard === 'function',
+      snapshot: snap,
+      nowMs,
+      history: this.autoRedeemHistory.list(),
+      attemptedWindowKeys: this.autoRedeemHistory.attemptedWindowKeys,
+      lastKnownAttemptByWindow: this.autoRedeemHistory.failedWindowAt,
+    });
+    if (!decision.shouldRedeem) return null;
+    if (this.autoRedeemInflight.has(decision.windowKey)) return null;
+
+    const { window: win, card, windowKey } = decision;
+    const cardId = String(card.recordId || card.id || '').trim();
+    const resetType = String(card.resetType || (win.id === 'weekly' ? 'WEEK' : 'FIVE_HOUR')).trim();
+    const grantType = String(card.grantType || '').trim();
+    // After a failure that may already have consumed the card (timeout, reset, abort), retry with the
+    // previous idempotency key so the provider recognises the repeat instead of redeeming twice.
+    const lastAttempt = this.autoRedeemHistory.lastAttemptFor(windowKey);
+    const requestId = lastAttempt && lastAttempt.uncertain === true && lastAttempt.requestId
+      ? String(lastAttempt.requestId)
+      : makeAutoRequestId(adapter.id, win.id, cardId, nowMs);
+
+    this.autoRedeemInflight.add(windowKey);
+    try {
+      const res = await adapter.redeemResetCard(runtime, source, {
+        cardId,
+        resetType,
+        grantType,
+        requestId,
+        signal,
+      });
+      const ok = Boolean(res && res.ok !== false);
+      const entry = await this.autoRedeemHistory.record({
+        ts: this.now(),
+        adapterId: adapter.id,
+        adapterName: adapter.name || adapter.id,
+        windowId: win.id,
+        windowLabel: win.label || win.id,
+        windowKey,
+        remainingPercent: win.remainingPercent,
+        usedPercent: win.usedPercent,
+        thresholdRemainingPct: rule.thresholdRemainingPct,
+        cardId,
+        resetType,
+        requestId,
+        ok,
+        uncertain: false,
+        message: ok
+          ? (res?.message || `已自动核销 ${win.label || win.id} 重置卡（触发剩余 ${win.remainingPercent}% ≤ ${rule.thresholdRemainingPct}%）`)
+          : (res?.message || '自动核销被上游拒绝'),
+      });
+      if (ok) {
+        this.invalidateCache(adapter.id);
+        try {
+          const freshSnap = await this._executeFetch(adapter, {
+            cacheKey,
+            matchCtx,
+            force: true,
+            isHover: false,
+            signal,
+            skipAutoRedeem: true,
+          });
+          return { ...freshSnap, autoRedeemEvent: entry };
+        } catch {
+          return { ...snap, autoRedeemEvent: entry };
+        }
+      }
+      return { ...snap, autoRedeemEvent: entry };
+    } catch (err) {
+      const msg = String(err?.message || err || 'auto redeem failed').slice(0, 160);
+      const entry = await this.autoRedeemHistory.record({
+        ts: this.now(),
+        adapterId: adapter.id,
+        adapterName: adapter.name || adapter.id,
+        windowId: win.id,
+        windowLabel: win.label || win.id,
+        windowKey,
+        remainingPercent: win.remainingPercent,
+        usedPercent: win.usedPercent,
+        thresholdRemainingPct: rule.thresholdRemainingPct,
+        cardId,
+        resetType,
+        requestId,
+        ok: false,
+        uncertain: isUncertainRedeemFailure(err),
+        message: msg,
+      });
+      return { ...snap, autoRedeemEvent: entry };
+    } finally {
+      this.autoRedeemInflight.delete(windowKey);
+    }
+  }
+
   /**
    * When a quota fetch fails, write a redacted, copy-paste-ready issue report and
    * tag the error snapshot with its location. Never throws and never stores secrets.
@@ -672,6 +791,53 @@ export class QuotaRegistryService {
     } catch (error) {
       this.logger?.warn?.('dsh-quota-statusbar: failed to write issue report: %s', error?.message || error);
     }
+  }
+
+  /**
+   * Explicitly redeem one reset card on behalf of the user (UI two-click confirmation only).
+   * Never exposed to the Agent tool.
+   */
+  async redeemResetCard({
+    adapterId = '',
+    provider = '',
+    model = '',
+    cardId = '',
+    resetType = '',
+    grantType = '',
+    requestId = '',
+    confirmed = false,
+    signal,
+  } = {}) {
+    if (confirmed !== true) {
+      throw Object.assign(new Error('Reset-card redemption requires explicit user confirmation'), { statusCode: 400 });
+    }
+    const cleanReqId = String(requestId || '').trim();
+    if (cleanReqId.length < 8 || cleanReqId.length > 128) {
+      throw Object.assign(new Error('A valid idempotency requestId (8-128 chars) is required'), { statusCode: 400 });
+    }
+    const defaultSel = this.getDefaultModel ? this.getDefaultModel() : null;
+    const effProvider = String(provider || (!adapterId ? defaultSel?.provider : '') || '').trim();
+    const effModel = String(model || (!adapterId ? defaultSel?.model : '') || '').trim();
+    const routed = this.resolveAdapter({ provider: effProvider, model: effModel, adapterId });
+    const adapter = routed.adapter;
+    if (!adapter || typeof adapter.redeemResetCard !== 'function') {
+      throw Object.assign(new Error('This provider adapter does not support in-plugin reset-card redemption'), { statusCode: 400 });
+    }
+    const runtime = this.makeRuntime();
+    const matchCtx = { providerId: canonicalDshProviderId(effProvider), rawProviderId: effProvider, modelId: effModel };
+    const source = await adapter.resolveSource(runtime, { matchCtx, force: true });
+    if (!source) {
+      throw Object.assign(new Error('No valid credentials available for this account'), { statusCode: 401 });
+    }
+    const result = await adapter.redeemResetCard(runtime, source, {
+      cardId: String(cardId || '').trim(),
+      resetType: String(resetType || '').trim(),
+      grantType: String(grantType || '').trim(),
+      requestId: cleanReqId,
+      signal,
+    });
+    this.invalidateCache(adapter.id);
+    return result;
   }
 
   /**
@@ -735,6 +901,7 @@ export class QuotaRegistryService {
         setupHintEn: adapter.setupHintEn || '',
         detectedSource: sourceInfo ? sourceInfo.source : null,
         hasCredential: Boolean(sourceInfo),
+        supportsAutoRedeem: typeof adapter.redeemResetCard === 'function',
         storedCredential: credPreview,
         override: settings.providerOverrides?.[adapter.id] || null,
         latestStatus: latestSnapshot ? latestSnapshot.status : null,

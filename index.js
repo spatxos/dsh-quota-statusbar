@@ -18,12 +18,14 @@ import { QuotaRegistryService } from './src/host/adapters/registry.js';
 import { canonicalDshProviderId } from './src/host/adapters/dsh-dynamic.js';
 import { SessionAnalyticsService } from './src/host/analytics.js';
 import { IssueReporter, ISSUE_REPORT_DIR_NAME } from './src/host/issue-report.js';
+import { AutoRedeemHistoryStore, AUTO_REDEEM_HISTORY_FILE } from './src/host/auto-redeem.js';
 import { createLiveSpeedTracker, STALL_MS as LIVE_SPEED_STALL_MS } from './src/host/live-speed.js';
 
 export const name = PLUGIN_ID;
 
 const API_PREFIX = '/quota-statusbar/api';
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_SPEED_WATCHERS = 16;
 const CRED_REF_RE = /^[A-Z][A-Z0-9_]{2,95}$/;
 const PLUGIN_VERSION = (() => {
   try {
@@ -86,6 +88,7 @@ const DATA_AFFECTING_SETTINGS_KEYS = new Set([
   'disabledAdapters',
   'providerOverrides',
   'customAdapters',
+  'autoRedeem',
 ]);
 
 function isDataAffectingPatch(patch) {
@@ -196,6 +199,7 @@ function readJsonBody(req) {
       total += chunk.length;
       if (total > MAX_BODY_BYTES) {
         settled = true;
+        try { req.pause?.(); req.destroy?.(); } catch {}
         reject(Object.assign(new Error('Request body too large'), { statusCode: 413 }));
         return;
       }
@@ -475,10 +479,16 @@ export function apply(ctx, config = {}) {
     env: collectReportEnv(ctx),
   });
 
+  const autoRedeemHistory = new AutoRedeemHistoryStore({
+    filePath: path.join(settingsStore.dataDir, AUTO_REDEEM_HISTORY_FILE),
+    logger,
+  });
+
   const registry = new QuotaRegistryService({
     settingsStore,
     zcodeReader,
     issueReporter,
+    autoRedeemHistory,
     resolveCredential,
     describeCredential,
     getDeepSeekAccountBalance,
@@ -569,7 +579,7 @@ export function apply(ctx, config = {}) {
     ...liveSpeed.read(sessionId),
   });
 
-  listenGlobally('agent/assistant-stream', ({ agent, frame } = {}) => {
+  const offStreamListener = listenGlobally('agent/assistant-stream', ({ agent, frame } = {}) => {
     const session = agent?.session;
     const sessionId = session?.id;
     if (!sessionId || !frame || typeof frame !== 'object') return;
@@ -580,7 +590,7 @@ export function apply(ctx, config = {}) {
       resolveCalibration(sessionId);
     }
   });
-  listenGlobally('agent/disposed', ({ agent } = {}) => {
+  const offDisposeListener = listenGlobally('agent/disposed', ({ agent } = {}) => {
     const sessionId = agent?.session?.id;
     if (!sessionId) return;
     liveSpeed.forget(sessionId);
@@ -604,10 +614,29 @@ export function apply(ctx, config = {}) {
       return { fileName: path.basename(String(name || '')), path: path.join(issueReporter.dir, path.basename(String(name || ''))), content };
     },
     clearIssueReports: () => ({ removed: issueReporter.clear() }),
+    listAutoRedeemHistory: () => ({ history: autoRedeemHistory.list() }),
+    clearAutoRedeemHistory: () => autoRedeemHistory.clear(),
     getSettings: () => settingsStore.get(),
-    async updateSettings(patch) {
-      const next = await settingsStore.update(patch);
-      if (isDataAffectingPatch(patch)) {
+    async updateSettings(patch, opts = {}) {
+      const safePatch = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : {};
+      if (safePatch.autoRedeem && typeof safePatch.autoRedeem === 'object' && !Array.isArray(safePatch.autoRedeem)) {
+        const prevRule = settingsStore.get().autoRedeem || { enabled: false, confirmedAt: 0 };
+        const incoming = { ...safePatch.autoRedeem };
+        delete incoming.confirmedAt;
+        const wantEnabled = typeof incoming.enabled === 'boolean' ? incoming.enabled : Boolean(prevRule.enabled);
+        const uiConfirmed = opts.autoRedeemConfirmed === true;
+        if (wantEnabled && !prevRule.enabled && !uiConfirmed) {
+          throw Object.assign(new Error('Enabling auto-redeem requires explicit secondary confirmation'), { statusCode: 400 });
+        }
+        if (wantEnabled) {
+          incoming.confirmedAt = uiConfirmed ? Date.now() : (prevRule.confirmedAt || Date.now());
+        } else {
+          incoming.confirmedAt = 0;
+        }
+        safePatch.autoRedeem = incoming;
+      }
+      const next = await settingsStore.update(safePatch);
+      if (isDataAffectingPatch(safePatch)) {
         registry.invalidateCache();
       }
       return next;
@@ -636,6 +665,9 @@ export function apply(ctx, config = {}) {
         throw Object.assign(new Error('adapterId is required'), { statusCode: 400 });
       }
       return registry.getQuota({ adapterId, provider, model, reason: 'manual' });
+    },
+    async redeemResetCard(params = {}) {
+      return registry.redeemResetCard(params);
     },
     async getDockSummary(opts = {}) {
       return analytics.getDockSummary(opts);
@@ -670,9 +702,17 @@ export function apply(ctx, config = {}) {
     },
   };
 
-  // Clean up caches and listeners when plugin unloads
+  // Clean up caches, event listeners, and SSE timers when plugin unloads
   if (typeof ctx.effect === 'function') {
     ctx.effect(() => () => {
+      try { offStreamListener(); } catch {}
+      try { offDisposeListener(); } catch {}
+      for (const watcher of [...speedWatchers]) {
+        if (watcher.timer !== null) clearInterval(watcher.timer);
+        watcher.timer = null;
+      }
+      speedWatchers.clear();
+      pendingCalibration.clear();
       registry.cache.clear();
       registry.inflight.clear();
       analytics.fileCache.clear();
@@ -733,6 +773,10 @@ export function apply(ctx, config = {}) {
               sendJson(res, 400, { ok: false, error: 'sessionId is required' });
               return;
             }
+            if (speedWatchers.size >= MAX_SPEED_WATCHERS) {
+              sendJson(res, 429, { ok: false, error: 'Too many live-speed streams open' });
+              return;
+            }
             // Server-sent events: one push whenever the estimate changes, at most 4× per second.
             res.writeHead(200, {
               'content-type': 'text/event-stream; charset=utf-8',
@@ -741,12 +785,22 @@ export function apply(ctx, config = {}) {
               'x-accel-buffering': 'no',
             });
             const watcher = { sessionId, last: '', timer: null };
+            const cleanup = () => {
+              if (watcher.timer !== null) clearInterval(watcher.timer);
+              watcher.timer = null;
+              speedWatchers.delete(watcher);
+            };
             const push = (force) => {
+              if (res.writableEnded || res.destroyed) { cleanup(); return; }
               const snap = speedSnapshot(sessionId);
               const key = JSON.stringify([snap.live, snap.tps === null ? null : Math.round(snap.tps), snap.phase, snap.stalled]);
               if (!force && key === watcher.last) return;
               watcher.last = key;
-              res.write(`data: ${JSON.stringify(snap)}\n\n`);
+              try {
+                res.write(`data: ${JSON.stringify(snap)}\n\n`);
+              } catch {
+                cleanup();
+              }
             };
             push(true);
             watcher.timer = setInterval(() => {
@@ -754,11 +808,6 @@ export function apply(ctx, config = {}) {
               push(false);
             }, 250);
             speedWatchers.add(watcher);
-            const cleanup = () => {
-              if (watcher.timer !== null) clearInterval(watcher.timer);
-              watcher.timer = null;
-              speedWatchers.delete(watcher);
-            };
             req.once('close', cleanup);
             req.once('aborted', cleanup);
             res.once('close', cleanup);
@@ -794,7 +843,9 @@ export function apply(ctx, config = {}) {
             const month = parsed.searchParams.get('month') || '';
             const modelsParam = parsed.searchParams.get('models') || '';
             const models = modelsParam ? modelsParam.split(',').map((s) => s.trim()).filter(Boolean) : [];
-            const data = await service.getAnalytics({ scope, range, sessionId, cwd, month, models });
+            const sinceMsRaw = Number(parsed.searchParams.get('sinceMs') || 0);
+            const sinceMs = Number.isFinite(sinceMsRaw) && sinceMsRaw > 0 ? sinceMsRaw : 0;
+            const data = await service.getAnalytics({ scope, range, sessionId, cwd, month, models, sinceMs });
             sendJson(res, 200, { ok: true, ...data });
             return;
           }
@@ -843,10 +894,39 @@ export function apply(ctx, config = {}) {
             return;
           }
 
+          if (method === 'POST' && subPath === '/reset-cards/redeem') {
+            const body = await readJsonBody(req);
+            const result = await service.redeemResetCard({
+              adapterId: typeof body.adapterId === 'string' ? body.adapterId : '',
+              provider: typeof body.provider === 'string' ? body.provider : '',
+              model: typeof body.model === 'string' ? body.model : '',
+              cardId: typeof body.cardId === 'string' ? body.cardId : '',
+              resetType: typeof body.resetType === 'string' ? body.resetType : '',
+              grantType: typeof body.grantType === 'string' ? body.grantType : '',
+              requestId: typeof body.requestId === 'string' ? body.requestId : '',
+              confirmed: body.confirmed === true,
+            });
+            sendJson(res, 200, { ok: true, ...result });
+            return;
+          }
+
+          if (method === 'GET' && subPath === '/reset-cards/auto-history') {
+            sendJson(res, 200, { ok: true, ...service.listAutoRedeemHistory() });
+            return;
+          }
+
+          if (method === 'POST' && subPath === '/reset-cards/auto-history/clear') {
+            sendJson(res, 200, { ok: true, ...(await service.clearAutoRedeemHistory()) });
+            return;
+          }
+
           if (method === 'POST' && subPath === '/settings') {
             const body = await readJsonBody(req);
-            const patch = body && typeof body.settings === 'object' ? body.settings : body;
-            const settings = await service.updateSettings(patch);
+            const patch = body && body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings)
+              ? body.settings
+              : body;
+            const autoRedeemConfirmed = body?.autoRedeemConfirmed === true;
+            const settings = await service.updateSettings(patch, { autoRedeemConfirmed });
             sendJson(res, 200, { ok: true, settings });
             return;
           }

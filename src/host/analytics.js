@@ -628,6 +628,7 @@ export class SessionAnalyticsService {
     cwd = '',
     month = '',
     models = [],
+    sinceMs = 0,
   } = {}) {
     await this.ensureScanned();
     const sessions = this._allSessions();
@@ -639,6 +640,9 @@ export class SessionAnalyticsService {
     const startOfToday = new Date(now);
     startOfToday.setHours(0, 0, 0, 0);
     const startOf7d = startOfToday.getTime() - 6 * 86_400_000;
+    const startOf30d = startOfToday.getTime() - 29 * 86_400_000;
+    const explicitSince = Number(sinceMs);
+    const hasExplicitSince = Number.isFinite(explicitSince) && explicitSince > 0;
     const [mYear, mMon] = activeMonth.split('-').map(Number);
     const monthStartMs = new Date(mYear, mMon - 1, 1, 0, 0, 0, 0).getTime();
     const monthEndMs = new Date(mYear, mMon, 1, 0, 0, 0, 0).getTime();
@@ -652,42 +656,47 @@ export class SessionAnalyticsService {
 
     // 2. Time filter helper
     const inRange = (ts) => {
+      if (hasExplicitSince) return ts >= explicitSince;
       if (range === 'today') return ts >= startOfToday.getTime();
       if (range === '7d') return ts >= startOf7d;
+      if (range === '30d') return ts >= startOf30d;
       if (range === 'month') return ts >= monthStartMs && ts < monthEndMs;
-      return true; // 'all' | 'recent'
+      return true; // 'all' | 'recent' | '20t'
     };
 
     // Collect all models available in this scope+range BEFORE model-pill filtering
-    let rawSteps = [];
+    let allRangeSteps = [];
     let rawTools = [];
     for (const s of scopedSessions) {
       for (const st of s.steps) {
-        if (inRange(st.ts)) rawSteps.push(st);
+        if (inRange(st.ts)) allRangeSteps.push(st);
       }
       for (const tl of s.tools) {
         if (inRange(tl.ts)) rawTools.push(tl);
       }
     }
-    rawSteps.sort((a, b) => a.ts - b.ts);
+    allRangeSteps.sort((a, b) => a.ts - b.ts);
     rawTools.sort((a, b) => a.ts - b.ts);
 
-    if (scope === 'recent' || range === 'recent') {
-      rawSteps = rawSteps.slice(-60);
-      rawTools = rawTools.slice(-120);
+    const modelFilterSet = Array.isArray(models) && models.length > 0 ? new Set(models) : null;
+    const isRecentSlice = !hasExplicitSince && (scope === 'recent' || range === 'recent' || range === '20t');
+    const rawSteps = isRecentSlice ? allRangeSteps.slice(-120) : allRangeSteps;
+    if (isRecentSlice) {
+      rawTools = rawTools.slice(-160);
     }
 
     const availableModelsMap = new Map();
-    for (const st of rawSteps) {
+    for (const st of (isRecentSlice ? allRangeSteps : rawSteps)) {
       availableModelsMap.set(st.model, (availableModelsMap.get(st.model) || 0) + 1);
     }
     const availableModels = [...availableModelsMap.entries()]
       .sort((a, b) => b[1] - a[1])
       .map(([model, count]) => ({ model, count }));
 
-    const modelFilterSet = Array.isArray(models) && models.length > 0 ? new Set(models) : null;
+    // In "recent" mode, filter by model BEFORE taking the last slice so selecting a single
+    // model shows its own recent window rather than an empty slice of global steps.
     const filteredSteps = modelFilterSet
-      ? rawSteps.filter((st) => modelFilterSet.has(st.model))
+      ? (isRecentSlice ? allRangeSteps.filter((st) => modelFilterSet.has(st.model)).slice(-120) : rawSteps.filter((st) => modelFilterSet.has(st.model)))
       : rawSteps;
 
     // 3. Aggregate Speed + Token metrics over filteredSteps
@@ -701,6 +710,8 @@ export class SessionAnalyticsService {
     let totalCacheRead = 0;
     let totalCacheWrite = 0;
     let totalOutput = 0;
+    let totalEstCostCny = 0;
+    let hasFallbackPrice = false;
     const turnSet = new Set();
     const sessionSet = new Set();
 
@@ -714,6 +725,8 @@ export class SessionAnalyticsService {
       totalCacheWrite += st.cacheWrite;
       totalOutput += st.output;
       totalLlmMs += st.llmMs;
+      totalEstCostCny += st.estCostCny || 0;
+      if (st.isFallbackPrice) hasFallbackPrice = true;
       if (st.turn > 0) turnSet.add(`${st.sessionId}:${st.turn}`);
       if (st.sessionId) sessionSet.add(st.sessionId);
 
@@ -739,6 +752,7 @@ export class SessionAnalyticsService {
           billedInput: 0,
           cacheRead: 0,
           outputTokens: 0,
+          estCostCny: 0,
         };
         byModel.set(st.model, m);
       }
@@ -747,6 +761,7 @@ export class SessionAnalyticsService {
       m.billedInput += st.billedInput;
       m.cacheRead += st.cacheRead;
       m.outputTokens += st.output;
+      m.estCostCny += st.estCostCny || 0;
       if (st.tps !== null && st.decodeMs > 0 && st.output > 0) {
         m.decodeMs += st.decodeMs;
         m.decodeTokens += st.output;
@@ -763,6 +778,7 @@ export class SessionAnalyticsService {
           totalTokens: 0,
           outputTokens: 0,
           models: new Set(),
+          byModel: new Map(),
         };
         byDay.set(st.day, day);
       }
@@ -770,6 +786,14 @@ export class SessionAnalyticsService {
       day.totalTokens += st.total;
       day.outputTokens += st.output;
       day.models.add(st.model);
+      // Tokens per model for this day, so the daily chart can be split by model.
+      let dayModel = day.byModel.get(st.model);
+      if (!dayModel) {
+        dayModel = { model: st.model, totalTokens: 0, requests: 0 };
+        day.byModel.set(st.model, dayModel);
+      }
+      dayModel.totalTokens += st.total;
+      dayModel.requests += 1;
       if (st.tps !== null && st.decodeMs > 0 && st.output > 0) {
         day.decodeMs += st.decodeMs;
         day.decodeTokens += st.output;
@@ -788,6 +812,8 @@ export class SessionAnalyticsService {
         totalTokens: m.totalTokens,
         outputTokens: m.outputTokens,
         cacheHitPercent: m.billedInput > 0 ? Math.round((m.cacheRead / m.billedInput) * 100) : null,
+        cacheHitPercentExact: m.billedInput > 0 ? Math.round((m.cacheRead / m.billedInput) * 10000) / 100 : null,
+        estCostCny: Math.round((m.estCostCny || 0) * 100) / 100,
       }));
 
     // Calendar days for activeMonth (also aggregate scoped steps in activeMonth if range != month!)
@@ -830,6 +856,10 @@ export class SessionAnalyticsService {
         totalTokens: d.totalTokens,
         outputTokens: d.outputTokens,
         avgTps: d.decodeMs > 0 ? round1(d.decodeTokens / (d.decodeMs / 1000)) : null,
+        // Largest contributor first; the sum equals totalTokens.
+        byModel: [...d.byModel.values()]
+          .sort((a, b) => b.totalTokens - a.totalTokens || a.model.localeCompare(b.model))
+          .map((m) => ({ model: m.model, totalTokens: m.totalTokens, requests: m.requests })),
       }));
 
     const validDailyTps = dailySeries.filter((d) => d.avgTps !== null);
@@ -889,7 +919,7 @@ export class SessionAnalyticsService {
     const recentTurns = [...turnGroups.values()]
       .filter((g) => g.decodeMs > 0 && g.decodeTokens > 0)
       .sort((a, b) => a.endTs - b.endTs)
-      .slice(-10)
+      .slice(-20)
       .map((g) => ({
         key: g.key,
         turn: g.turn,
@@ -987,6 +1017,9 @@ export class SessionAnalyticsService {
         cacheWrite: totalCacheWrite,
         outputTokens: totalOutput,
         cacheHitPercent: totalBilledInput > 0 ? Math.round((totalCacheRead / totalBilledInput) * 100) : null,
+        cacheHitPercentExact: totalBilledInput > 0 ? Math.round((totalCacheRead / totalBilledInput) * 10000) / 100 : null,
+        estCostCny: Math.round(totalEstCostCny * 100) / 100,
+        hasFallbackPrice,
         turns: turnSet.size,
         requests: totalReqs,
         sessions: sessionSet.size,

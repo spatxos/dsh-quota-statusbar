@@ -261,7 +261,7 @@ async function fetchNewApi(adapter, base, headers, opts) {
   });
 
   let tokenBody = null;
-  let authErr = null;
+  let lastErr = null;
   for (const p of ['/api/usage/token', '/api/usage/token/']) {
     try {
       tokenBody = await fetchJson(`${base.root}${p}`, {
@@ -271,8 +271,11 @@ async function fetchNewApi(adapter, base, headers, opts) {
       });
       break;
     } catch (err) {
-      if (err?.quotaCode === 'auth_failed') { authErr = err; break; }
+      if (err?.quotaCode === 'caller_aborted' || opts.signal?.aborted) throw err;
+      if (err?.quotaCode === 'auth_failed' || err?.quotaCode === 'rate_limited') { lastErr = err; break; }
+      if (err?.httpStatus && err.httpStatus >= 500) { lastErr = err; break; }
       if (err?.httpStatus && err.httpStatus !== 404 && err.httpStatus !== 405 && err?.quotaCode !== 'parse_error') {
+        lastErr = err;
         break;
       }
     }
@@ -285,7 +288,7 @@ async function fetchNewApi(adapter, base, headers, opts) {
   const legacy = await fetchOpenAiLegacyBilling(adapter, base, headers, opts);
   if (legacy) return legacy;
 
-  if (authErr) throw authErr;
+  if (lastErr) throw lastErr;
   return null;
 }
 
@@ -431,7 +434,9 @@ async function fetchSub2Api(adapter, base, headers, opts) {
       fetchImpl: opts.fetchImpl,
     });
   } catch (err) {
-    if (err?.quotaCode === 'auth_failed') throw err;
+    if (err?.quotaCode === 'caller_aborted' || opts.signal?.aborted) throw err;
+    if (err?.quotaCode === 'auth_failed' || err?.quotaCode === 'rate_limited') throw err;
+    if (err?.httpStatus && err.httpStatus >= 500) throw err;
     return null;
   }
   return normalizeSub2ApiUsage(adapter, body, opts);
@@ -734,8 +739,16 @@ export function compileCustomHttpAdapter(def) {
     async resolveSource(runtime) {
       const refs = def.credentialRef ? [def.credentialRef] : [];
       const cred = refs.length ? await resolveFirstCredential(runtime, refs) : null;
-      // For NewAPI / Sub2API / Auto relays, require an API key up front so missing keys give a clear prompt!
-      if (!cred && (protocol === 'newapi' || protocol === 'sub2api' || protocol === 'auto')) {
+      // For NewAPI / Sub2API / Auto relays, require an API key up front unless `auto` targets loopback (e.g. local CPA proxy)
+      const isLoopbackTarget = (() => {
+        try {
+          const h = new URL(def.url).hostname.toLowerCase();
+          return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1';
+        } catch {
+          return false;
+        }
+      })();
+      if (!cred && (protocol === 'newapi' || protocol === 'sub2api' || (protocol === 'auto' && !isLoopbackTarget))) {
         return null;
       }
       return {

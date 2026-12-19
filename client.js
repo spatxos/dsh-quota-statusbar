@@ -30,6 +30,8 @@ window.__ModuleLoader__.load({
     const zh = {
       '__lang': 'zh',
       'chip.loading': '拉取额度…',
+      'chip.noData': '暂无数据',
+      'chip.unsynced': '远端未同步',
       'chip.unconfigured': '待配置',
       'chip.stub': '可拓展',
       'chip.connected': '已连接',
@@ -69,6 +71,24 @@ window.__ModuleLoader__.load({
       'pop.resetExpire': '最早到期',
       'pop.resetRecentExp': '近7天已过期 {n} 张',
       'pop.resetLastUsed': '上次使用',
+      'pop.resetUse': '使用重置卡',
+      'pop.resetUse5h': '使用 5时卡',
+      'pop.resetUseWeekly': '使用周卡',
+      'pop.resetConfirm': '确认使用？（不可撤销）',
+      'pop.resetCancel': '取消',
+      'pop.resetRedeeming': '正在使用…',
+      'pop.resetSuccess': '重置卡已使用，已刷新额度',
+      'pop.resetFailed': '使用失败',
+      'pop.autoRedeemBadge': '自动使用重置卡',
+      'pop.autoRedeemRuleHint': '剩余 ≤ {pct}%（已用 ≥ {used}%）自动核销',
+      'pop.emptyWindows': '当前账户暂无额度窗口记录',
+      'pop.cycle5h': '近 5 小时',
+      'pop.cycle7d': '近 7 天',
+      'pop.cycleMonth': '本周期',
+      'pop.cycleEmpty': '当前周期暂无本机消耗',
+      'pop.cycleLoading': '读取周期消耗…',
+      'pop.cycleError': '周期消耗读取失败',
+      'pop.retry': '重试',
       'pop.balance': '当前余额',
       'pop.updatedAt': '更新于',
       'pop.stale': '（使用缓存，拉新失败）',
@@ -92,7 +112,7 @@ window.__ModuleLoader__.load({
       'dock.totalTag': '全局',
       'dock.reqsSuffix': '次',
       'dock.sessSuffix': '会话',
-      'dock.ttftPrefix': '首字',
+      'dock.ttftPrefix': '出字前等待',
       'dock.cachePrefix': '缓存',
 
       'an.tabSpeed': '生成速度',
@@ -104,9 +124,10 @@ window.__ModuleLoader__.load({
       'an.scopeProject': '项目',
       'an.scopeAll': '全部',
       'an.rangeLabel': '时间',
-      'an.rangeRecent': '最近',
+      'an.rangeRecent': '20轮',
       'an.rangeToday': '今天',
       'an.range7d': '近7天',
+      'an.range30d': '30天',
       'an.rangeMonth': '本月',
       'an.rangeAll': '全部',
       'an.modelFilter': '模型筛选',
@@ -129,7 +150,12 @@ window.__ModuleLoader__.load({
       'an.trendTitle': '最近请求速度趋势',
       'an.viewCal': '月历',
       'an.viewTrend': '趋势',
-      'an.noData': '当前筛选范围内暂无采样记录',
+      'an.noData': '当前筛选范围内暂无消耗记录',
+      'an.loadError': '统计数据读取失败',
+      'an.switch7d': '切到近 7 天',
+      'an.switchAll': '查看全部',
+      'an.updating': '更新中…',
+      'an.cutoff': '截至',
       'an.loading': '正在加载统计数据…',
       'an.tokHero': '累计消耗 Token',
       'an.tokInput': '计费输入',
@@ -145,7 +171,7 @@ window.__ModuleLoader__.load({
       'an.gearTitle': '状态栏快捷开关',
       'an.gearHint': '按需勾选，保持底部简洁不拥挤；完整模板与多供应商设置见「设置 → 插件」。',
       'item.speed': '生成速度 (tok/s)',
-      'item.ttft': '首字延迟 (TTFT)',
+      'item.ttft': '出字前等待 (TTFT)',
       'item.session': '本会话入/出 Token',
       'item.cache': '缓存命中率',
       'item.counts': '轮数与步数',
@@ -280,6 +306,8 @@ window.__ModuleLoader__.load({
     const en = {
       '__lang': 'en',
       'chip.loading': 'Loading quota…',
+      'chip.noData': 'No data',
+      'chip.unsynced': 'Unsynced',
       'chip.unconfigured': 'Setup',
       'chip.stub': 'Extensible',
       'chip.connected': 'Connected',
@@ -319,6 +347,24 @@ window.__ModuleLoader__.load({
       'pop.resetExpire': 'Expires',
       'pop.resetRecentExp': '{n} expired (7d)',
       'pop.resetLastUsed': 'Last used',
+      'pop.resetUse': 'Use reset card',
+      'pop.resetUse5h': 'Use 5h card',
+      'pop.resetUseWeekly': 'Use weekly card',
+      'pop.resetConfirm': 'Confirm use? (irreversible)',
+      'pop.resetCancel': 'Cancel',
+      'pop.resetRedeeming': 'Redeeming…',
+      'pop.resetSuccess': 'Reset card redeemed; quota refreshed',
+      'pop.resetFailed': 'Redeem failed',
+      'pop.autoRedeemBadge': 'Auto-redeem card',
+      'pop.autoRedeemRuleHint': 'Auto-redeem at ≤ {pct}% left (≥ {used}% used)',
+      'pop.emptyWindows': 'No quota windows reported for this account',
+      'pop.cycle5h': 'Last 5h',
+      'pop.cycle7d': 'Last 7d',
+      'pop.cycleMonth': 'This month',
+      'pop.cycleEmpty': 'No local usage in this window',
+      'pop.cycleLoading': 'Loading usage…',
+      'pop.cycleError': 'Failed to load window usage',
+      'pop.retry': 'Retry',
       'pop.balance': 'Balance',
       'pop.updatedAt': 'Updated',
       'pop.stale': ' (cached, refresh failed)',
@@ -341,7 +387,7 @@ window.__ModuleLoader__.load({
       'dock.totalTag': 'All',
       'dock.reqsSuffix': ' req',
       'dock.sessSuffix': ' sess',
-      'dock.ttftPrefix': 'TTFT',
+      'dock.ttftPrefix': 'Wait',
       'dock.cachePrefix': 'Cache',
 
       'an.tabSpeed': 'Speed',
@@ -353,9 +399,10 @@ window.__ModuleLoader__.load({
       'an.scopeProject': 'Project',
       'an.scopeAll': 'All',
       'an.rangeLabel': 'Range',
-      'an.rangeRecent': 'Recent',
+      'an.rangeRecent': '20t',
       'an.rangeToday': 'Today',
       'an.range7d': '7d',
+      'an.range30d': '30d',
       'an.rangeMonth': 'Month',
       'an.rangeAll': 'All',
       'an.modelFilter': 'Models',
@@ -378,7 +425,12 @@ window.__ModuleLoader__.load({
       'an.trendTitle': 'Recent request speed trend',
       'an.viewCal': 'Calendar',
       'an.viewTrend': 'Trend',
-      'an.noData': 'No telemetry samples in the selected scope & range',
+      'an.noData': 'No usage recorded in the selected scope & range',
+      'an.loadError': 'Failed to load analytics',
+      'an.switch7d': 'Switch to 7d',
+      'an.switchAll': 'Show all',
+      'an.updating': 'Updating…',
+      'an.cutoff': 'As of',
       'an.loading': 'Loading analytics…',
       'an.tokHero': 'Total tokens',
       'an.tokInput': 'Billed input',
@@ -394,7 +446,7 @@ window.__ModuleLoader__.load({
       'an.gearTitle': 'Quick dock settings',
       'an.gearHint': 'Toggle items to keep the dock uncluttered. Full template & providers live in Settings → Plugins.',
       'item.speed': 'Generation speed (tok/s)',
-      'item.ttft': 'TTFT latency',
+      'item.ttft': 'First-output wait (TTFT)',
       'item.session': 'Session in/out tokens',
       'item.cache': 'Cache hit rate',
       'item.counts': 'Turns & steps',
@@ -570,20 +622,33 @@ window.__ModuleLoader__.load({
     async function apiRequest(subPath, opts = {}) {
       const url = resolveApiUrl(subPath);
       const method = opts.method || 'GET';
+      const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 15_000;
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
       const init = {
         method,
         headers: { accept: 'application/json' },
+        ...(controller ? { signal: controller.signal } : {}),
       };
       if (opts.body !== undefined || method === 'POST') {
         init.headers['content-type'] = 'application/json';
         init.body = JSON.stringify(opts.body !== undefined ? opts.body : {});
       }
-      const res = await fetch(url, init);
-      const json = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
-      if (!res.ok || json.ok === false) {
-        throw new Error(json.error || `HTTP ${res.status}`);
+      try {
+        const res = await fetch(url, init);
+        const json = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+        if (!res.ok || json.ok === false) {
+          throw new Error(json.error || `HTTP ${res.status}`);
+        }
+        return json;
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          throw new Error(isZhFallback() ? '请求超时，请点击重试' : 'Request timed out, please retry');
+        }
+        throw err;
+      } finally {
+        if (timer !== null) window.clearTimeout(timer);
       }
-      return json;
     }
 
     /* =========================================================================
@@ -599,6 +664,28 @@ window.__ModuleLoader__.load({
       return MODEL_COLORS[Math.abs(hash) % MODEL_COLORS.length];
     }
 
+    /**
+     * Colors for the models of one view. A model keeps its hash color unless another model of the
+     * same view already has it (two names can hash to the same slot); it then takes the next free
+     * palette color, so every model of a view can be told apart in lists, legends and stacked bars.
+     */
+    function makeModelColorMap(modelNames = []) {
+      const colors = new Map();
+      const taken = new Set();
+      for (const raw of modelNames) {
+        const name = String(raw || '');
+        if (!name || colors.has(name)) continue;
+        let color = modelColor(name);
+        if (taken.has(color)) {
+          const free = MODEL_COLORS.find((c) => !taken.has(c));
+          if (free) color = free;
+        }
+        colors.set(name, color);
+        taken.add(color);
+      }
+      return (name) => colors.get(String(name || '')) || modelColor(name);
+    }
+
     function pad2(n) { return n < 10 ? `0${n}` : String(n); }
 
     function formatDateTime(ts) {
@@ -606,6 +693,72 @@ window.__ModuleLoader__.load({
       const d = typeof ts === 'number' ? new Date(ts) : new Date(String(ts));
       if (Number.isNaN(d.getTime())) return String(ts);
       return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+
+    function formatShortMonthDayTime(ts) {
+      if (!ts) return '';
+      const d = typeof ts === 'number' ? new Date(ts) : new Date(String(ts));
+      if (Number.isNaN(d.getTime())) return String(ts);
+      return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+
+    /**
+     * Countdown-first reset display: returns `{ countdown, exact }` so UI shows
+     * e.g. `3h12m后重置` prominently and `12/19 12:56` quietly alongside.
+     */
+    function formatResetCountdown(resetsAt, nowMs, zhFlag, isExpiry = false) {
+      if (!resetsAt) return null;
+      const ms = typeof resetsAt === 'number' ? resetsAt : Date.parse(String(resetsAt));
+      if (!Number.isFinite(ms)) return { countdown: '', exact: String(resetsAt) };
+      const exact = formatShortMonthDayTime(ms);
+      const diff = ms - (Number(nowMs) || Date.now());
+      const action = isExpiry ? (zhFlag ? '到期' : 'exp') : (zhFlag ? '重置' : 'reset');
+      if (diff <= 0) {
+        return { countdown: zhFlag ? (isExpiry ? '已到期' : '待刷新') : (isExpiry ? 'Expired' : 'Due'), exact };
+      }
+      const totalMin = Math.floor(diff / 60_000);
+      if (totalMin < 1) {
+        return { countdown: zhFlag ? `即将${action}` : `<1m to ${action}`, exact };
+      }
+      if (totalMin < 60) {
+        return { countdown: zhFlag ? `${totalMin}m后${action}` : `${totalMin}m to ${action}`, exact };
+      }
+      const hours = Math.floor(totalMin / 60);
+      const mins = totalMin % 60;
+      if (hours < 24) {
+        return {
+          countdown: zhFlag ? `${hours}h${mins > 0 ? `${mins}m` : ''}后${action}` : `${hours}h${mins > 0 ? `${mins}m` : ''} to ${action}`,
+          exact,
+        };
+      }
+      const days = Math.floor(hours / 24);
+      const remH = hours % 24;
+      return {
+        countdown: zhFlag ? `${days}天${remH > 0 ? `${remH}时` : ''}后${action}` : `${days}d${remH > 0 ? `${remH}h` : ''} to ${action}`,
+        exact,
+      };
+    }
+
+    function cacheHitTier(pct) {
+      const n = Number(pct);
+      if (!Number.isFinite(n)) return 'neutral';
+      if (n >= 90) return 'excellent';
+      if (n >= 70) return 'good';
+      if (n >= 40) return 'fair';
+      return 'low';
+    }
+
+    function formatCachePct2(pct) {
+      const n = Number(pct);
+      if (!Number.isFinite(n)) return '—';
+      return `${n.toFixed(2)}%`;
+    }
+
+    function isAutoRedeemActiveForAdapter(settings, adapterId = '') {
+      const rule = settings?.autoRedeem;
+      if (!rule || rule.enabled !== true || !(Number(rule.confirmedAt) > 0)) return false;
+      if (!Array.isArray(rule.adapterIds) || rule.adapterIds.length === 0) return true;
+      return Boolean(adapterId) && rule.adapterIds.includes(adapterId);
     }
 
     function formatFullDateTimeSec(ts, zhFlag = true) {
@@ -906,6 +1059,17 @@ window.__ModuleLoader__.load({
       tools: true,
     });
 
+    const DEFAULT_AUTO_REDEEM = Object.freeze({
+      enabled: false,
+      thresholdRemainingPct: 5.0,
+      minMinutesBeforeReset: 15,
+      windowScope: 'fiveHour',
+      cooldownSec: 300,
+      maxPerDay: 3,
+      adapterIds: [],
+      confirmedAt: 0,
+    });
+
     const DEFAULT_CLIENT_SETTINGS = Object.freeze({
       enabled: true,
       chipPlacement: 'composer',
@@ -926,6 +1090,7 @@ window.__ModuleLoader__.load({
       hoverRefreshEnabled: false,
       zcodeCredentialsFallback: true,
       localCliAutoDiscovery: true,
+      autoRedeem: DEFAULT_AUTO_REDEEM,
       disabledAdapters: [],
       providerOverrides: {},
       customAdapters: [],
@@ -938,6 +1103,7 @@ window.__ModuleLoader__.load({
       'proxyBypass',
       'zcodeCredentialsFallback',
       'localCliAutoDiscovery',
+      'autoRedeem',
       'disabledAdapters',
       'providerOverrides',
       'customAdapters',
@@ -949,6 +1115,7 @@ window.__ModuleLoader__.load({
         ...DEFAULT_CLIENT_SETTINGS,
         ...s,
         dockItems: { ...DEFAULT_DOCK_ITEMS, ...(s.dockItems && typeof s.dockItems === 'object' ? s.dockItems : {}) },
+        autoRedeem: { ...DEFAULT_AUTO_REDEEM, ...(s.autoRedeem && typeof s.autoRedeem === 'object' ? s.autoRedeem : {}) },
       };
     }
 
@@ -1066,6 +1233,7 @@ window.__ModuleLoader__.load({
           dockSummaryByKey: {},
         };
         this.inflight = new Map();
+        this.reqSeq = new Map();
         this.activeKeys = new Map();
         this.activeDockKeys = new Map();
         this.pollTimer = null;
@@ -1088,20 +1256,18 @@ window.__ModuleLoader__.load({
       }
 
       keyFor(provider, model, adapterId = '') {
-        return `${provider || ''}|${model || ''}|${adapterId || ''}`;
+        return JSON.stringify([provider || '', model || '', adapterId || '']);
       }
 
       refetchAllActive(reason = 'poll') {
-        for (const key of this.activeKeys.keys()) {
-          const [provider, model, adapterId] = key.split('|');
-          void this.fetchQuota(provider, model, adapterId, reason);
+        for (const meta of this.activeKeys.values()) {
+          void this.fetchQuota(meta.provider, meta.model, meta.adapterId, reason);
         }
       }
 
       refetchAllDockSummaries() {
-        for (const key of this.activeDockKeys.keys()) {
-          const [sessionId, cwd] = key.split('|');
-          void this.fetchDockSummary(sessionId, cwd);
+        for (const meta of this.activeDockKeys.values()) {
+          void this.fetchDockSummary(meta.sessionId, meta.cwd);
         }
       }
 
@@ -1154,8 +1320,12 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async updateSettings(patch) {
-        const res = await apiRequest('/settings', { method: 'POST', body: { settings: patch } });
+      async updateSettings(patch, opts = {}) {
+        const payload = { settings: patch };
+        if (opts && opts.autoRedeemConfirmed === true) {
+          payload.autoRedeemConfirmed = true;
+        }
+        const res = await apiRequest('/settings', { method: 'POST', body: payload });
         const nextSettings = mergeClientSettings(res.settings);
         this.setState((prev) => ({
           ...prev,
@@ -1166,6 +1336,14 @@ window.__ModuleLoader__.load({
           this.refetchAllActive('poll');
         }
         return nextSettings;
+      }
+
+      async listAutoRedeemHistory() {
+        return apiRequest('/reset-cards/auto-history');
+      }
+
+      async clearAutoRedeemHistory() {
+        return apiRequest('/reset-cards/auto-history/clear', { method: 'POST', body: {} });
       }
 
       async resetSettings() {
@@ -1201,6 +1379,24 @@ window.__ModuleLoader__.load({
         return apiRequest(`/issue-report?name=${encodeURIComponent(String(name || ''))}`);
       }
 
+      async redeemResetCard({ adapterId = '', provider = '', model = '', cardId = '', resetType = '', grantType = '', requestId = '' }) {
+        const res = await apiRequest('/reset-cards/redeem', {
+          method: 'POST',
+          body: {
+            adapterId,
+            provider,
+            model,
+            cardId,
+            resetType,
+            grantType,
+            requestId,
+            confirmed: true,
+          },
+        });
+        await this.fetchQuota(provider, model, adapterId, 'manual');
+        return res;
+      }
+
       async reloadDropins() {
         const res = await apiRequest('/adapters/reload', { method: 'POST', body: {} });
         this.setState((prev) => ({
@@ -1217,22 +1413,43 @@ window.__ModuleLoader__.load({
         this.setState((prev) => ({ ...prev, manualPeekAdapterId: adapterId || '' }));
       }
 
-      registerActiveKey(key) {
-        this.activeKeys.set(key, (this.activeKeys.get(key) || 0) + 1);
+      registerActiveKey(key, meta = null) {
+        const existing = this.activeKeys.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          let fallback = meta;
+          if (!fallback) {
+            try {
+              const [provider = '', model = '', adapterId = ''] = JSON.parse(key);
+              fallback = { provider, model, adapterId };
+            } catch {
+              fallback = { provider: '', model: '', adapterId: '' };
+            }
+          }
+          this.activeKeys.set(key, { count: 1, ...fallback });
+        }
         return () => {
-          const next = (this.activeKeys.get(key) || 1) - 1;
-          if (next <= 0) this.activeKeys.delete(key);
-          else this.activeKeys.set(key, next);
+          const cur = this.activeKeys.get(key);
+          if (!cur) return;
+          cur.count -= 1;
+          if (cur.count <= 0) this.activeKeys.delete(key);
         };
       }
 
       registerDockKey(sessionId, cwd) {
         const key = `${sessionId || ''}|${cwd || ''}`;
-        this.activeDockKeys.set(key, (this.activeDockKeys.get(key) || 0) + 1);
+        const existing = this.activeDockKeys.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          this.activeDockKeys.set(key, { count: 1, sessionId: sessionId || '', cwd: cwd || '' });
+        }
         return () => {
-          const next = (this.activeDockKeys.get(key) || 1) - 1;
-          if (next <= 0) this.activeDockKeys.delete(key);
-          else this.activeDockKeys.set(key, next);
+          const cur = this.activeDockKeys.get(key);
+          if (!cur) return;
+          cur.count -= 1;
+          if (cur.count <= 0) this.activeDockKeys.delete(key);
         };
       }
 
@@ -1254,7 +1471,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async fetchAnalytics({ scope = 'all', range = 'month', sessionId = '', cwd = '', month = '', models = [] } = {}) {
+      async fetchAnalytics({ scope = 'all', range = 'month', sessionId = '', cwd = '', month = '', models = [], sinceMs = 0 } = {}) {
         const qs = new URLSearchParams();
         qs.set('scope', scope);
         qs.set('range', range);
@@ -1262,7 +1479,8 @@ window.__ModuleLoader__.load({
         if (cwd) qs.set('cwd', cwd);
         if (month) qs.set('month', month);
         if (models.length) qs.set('models', models.join(','));
-        return apiRequest(`/analytics?${qs.toString()}`);
+        if (Number(sinceMs) > 0) qs.set('sinceMs', String(Math.round(Number(sinceMs))));
+        return apiRequest(`/analytics?${qs.toString()}`, { timeoutMs: 20_000 });
       }
 
       async fetchQuota(provider, model, adapterId = '', reason = 'poll') {
@@ -1286,19 +1504,36 @@ window.__ModuleLoader__.load({
         if (adapterId) qs.set('adapter', adapterId);
         qs.set('reason', reason);
 
+        const seq = (this.reqSeq.get(key) || 0) + 1;
+        this.reqSeq.set(key, seq);
         const task = apiRequest(`/quota?${qs.toString()}`)
           .then((res) => {
+            if (this.reqSeq.get(key) !== seq) {
+              return this.state.snapshots[key] || res.snapshot;
+            }
+            const nextSnap = res && res.snapshot ? res.snapshot : {
+              adapterId: adapterId || 'empty',
+              adapterName: provider || model || 'Quota',
+              shortName: provider || model || 'Quota',
+              status: 'network_error',
+              statusMessage: 'Empty quota snapshot returned',
+              windows: [],
+              fetchedAt: Date.now(),
+              activeProvider: provider,
+              activeModel: model,
+            };
             this.setState((prev) => ({
               ...prev,
               settingsLoaded: true,
               settings: res.settings ? mergeClientSettings(res.settings) : prev.settings,
               defaultModel: res.defaultModel || prev.defaultModel,
-              snapshots: { ...prev.snapshots, [key]: res.snapshot },
+              snapshots: { ...prev.snapshots, [key]: nextSnap },
               loading: { ...prev.loading, [key]: false },
             }));
-            return res.snapshot;
+            return nextSnap;
           })
           .catch((err) => {
+            if (this.reqSeq.get(key) !== seq) return null;
             this.setState((prev) => ({
               ...prev,
               loading: { ...prev.loading, [key]: false },
@@ -1471,6 +1706,149 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function makeRequestId() {
+      try {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+          return crypto.randomUUID();
+        }
+      } catch {}
+      return `dqs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    /** Two-click reset-card redemption controls (UI only; never exposed to Agent tools). */
+    function ResetCardActions({ snapshot, modelInfo, effectiveAdapterId, store, t, onInteractLock }) {
+      const [confirmId, setConfirmId] = React.useState('');
+      const [busyId, setBusyId] = React.useState('');
+      const [feedback, setFeedback] = React.useState(null);
+      const timerRef = React.useRef(null);
+      const zhFlag = isZhLocale(t);
+
+      const clearConfirmTimer = React.useCallback(() => {
+        if (timerRef.current !== null) {
+          window.clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+      }, []);
+
+      React.useEffect(() => () => clearConfirmTimer(), [clearConfirmTimer]);
+      React.useEffect(() => {
+        clearConfirmTimer();
+        setConfirmId('');
+        setFeedback(null);
+      }, [snapshot?.adapterId, clearConfirmTimer]);
+
+      const rc = snapshot?.resetCards;
+      const rawUsable = rc && rc.canRedeem && Array.isArray(rc.cards)
+        ? rc.cards.filter((c) => c && c.available && (c.recordId || c.id))
+        : [];
+      // When the upstream endpoint selects the soonest-expiring card by resetType (ZCode/BigModel),
+      // show one button per available resetType instead of misleading per-card buttons.
+      const usableCards = rc?.serverSelectsCard
+        ? (() => {
+            const byType = new Map();
+            for (const c of rawUsable) {
+              const tKey = String(c.resetType || c.kind || 'FIVE_HOUR');
+              const prev = byType.get(tKey);
+              if (!prev || Number(c.expireAt || Infinity) < Number(prev.expireAt || Infinity)) {
+                byType.set(tKey, c);
+              }
+            }
+            return [...byType.values()];
+          })()
+        : rawUsable.slice(0, 3);
+      if (usableCards.length === 0) return null;
+
+      const cancelConfirm = () => {
+        clearConfirmTimer();
+        setConfirmId('');
+        onInteractLock(false);
+      };
+
+      const startConfirm = (cardKey) => {
+        clearConfirmTimer();
+        setFeedback(null);
+        setConfirmId(cardKey);
+        onInteractLock(true);
+        timerRef.current = window.setTimeout(() => {
+          setConfirmId('');
+          onInteractLock(false);
+        }, 5000);
+      };
+
+      const executeRedeem = async (card) => {
+        const cardKey = String(card.recordId || card.id);
+        clearConfirmTimer();
+        setConfirmId('');
+        setBusyId(cardKey);
+        setFeedback(null);
+        onInteractLock(true);
+        try {
+          const res = await store.redeemResetCard({
+            adapterId: effectiveAdapterId || snapshot.adapterId || '',
+            provider: modelInfo?.provider || snapshot.activeProvider || '',
+            model: modelInfo?.model || snapshot.activeModel || '',
+            cardId: cardKey,
+            resetType: card.resetType || '',
+            grantType: card.grantType || '',
+            requestId: makeRequestId(),
+          });
+          setFeedback({
+            kind: 'success',
+            text: zhFlag ? (res?.message || t('pop.resetSuccess')) : (res?.messageEn || t('pop.resetSuccess')),
+          });
+        } catch (err) {
+          setFeedback({
+            kind: 'error',
+            text: `${t('pop.resetFailed')}: ${err?.message || String(err)}`,
+          });
+        } finally {
+          setBusyId('');
+          onInteractLock(false);
+        }
+      };
+
+      return h('div', { className: 'dqs-rc-actions' },
+        usableCards.map((card) => {
+          const cardKey = String(card.recordId || card.id);
+          const isConfirming = confirmId === cardKey;
+          const isBusy = busyId === cardKey;
+          const btnLabel = card.kind === 'weekly' || card.resetType === 'WEEK'
+            ? t('pop.resetUseWeekly')
+            : (card.kind === 'fiveHour' || card.resetType === 'FIVE_HOUR' ? t('pop.resetUse5h') : t('pop.resetUse'));
+          return h('div', { key: cardKey, className: 'dqs-rc-row' },
+            isConfirming
+              ? h(Fragment, null,
+                  h('button', {
+                    type: 'button',
+                    className: 'dqs-rc-btn dqs-rc-btn-confirm',
+                    disabled: Boolean(busyId),
+                    onClick: () => { void executeRedeem(card); },
+                  }, t('pop.resetConfirm')),
+                  h('button', {
+                    type: 'button',
+                    className: 'dqs-rc-btn',
+                    disabled: Boolean(busyId),
+                    onClick: cancelConfirm,
+                  }, t('pop.resetCancel')),
+                )
+              : h('button', {
+                  type: 'button',
+                  className: 'dqs-rc-btn',
+                  disabled: Boolean(busyId),
+                  title: card.expireAt || card.expiresAt ? `${t('pop.resetExpire')} ${formatDateTime(card.expireAt || card.expiresAt)}` : '',
+                  onClick: () => startConfirm(cardKey),
+                }, isBusy ? t('pop.resetRedeeming') : btnLabel),
+          );
+        }),
+        feedback
+          ? h('div', {
+              className: `dqs-rc-feedback ${feedback.kind === 'error' ? 'dqs-tier-high' : 'dqs-tier-low'}`,
+              role: feedback.kind === 'error' ? 'alert' : 'status',
+            }, feedback.text)
+          : null,
+      );
+    }
+
     function QuotaPopover({
       anchorEl,
       panelRef,
@@ -1478,6 +1856,7 @@ window.__ModuleLoader__.load({
       snapshot,
       loading,
       modelInfo,
+      effectiveAdapterId,
       store,
       state,
       t,
@@ -1488,10 +1867,40 @@ window.__ModuleLoader__.load({
       onRefresh,
     }) {
       const zhFlag = isZhLocale(t);
+      const [cycleTab, setCycleTab] = React.useState('5h');
+      const [cycleState, setCycleState] = React.useState({ loading: false, error: '', data: null, loadedKey: '' });
 
       React.useEffect(() => {
         if (!state.adaptersLoaded) void store.loadAdapters();
       }, [state.adaptersLoaded, store]);
+
+      React.useEffect(() => {
+        let cancelled = false;
+        const nowMs = Date.now();
+        let sinceMs = 0;
+        let range = 'all';
+        if (cycleTab === '5h') {
+          sinceMs = nowMs - 5 * 3600_000;
+        } else if (cycleTab === '7d') {
+          sinceMs = nowMs - 7 * 86_400_000;
+        } else {
+          const d = new Date(nowMs);
+          d.setDate(1);
+          d.setHours(0, 0, 0, 0);
+          sinceMs = d.getTime();
+          range = 'month';
+        }
+        const key = `${cycleTab}:${snapshot?.adapterId || ''}`;
+        setCycleState((prev) => ({ ...prev, loading: true, error: '' }));
+        void store.fetchAnalytics({ scope: 'all', range, sinceMs }).then((res) => {
+          if (cancelled) return;
+          setCycleState({ loading: false, error: '', data: res, loadedKey: key });
+        }).catch((err) => {
+          if (cancelled) return;
+          setCycleState({ loading: false, error: err?.message || t('pop.cycleError'), data: null, loadedKey: key });
+        });
+        return () => { cancelled = true; };
+      }, [cycleTab, snapshot?.adapterId, snapshot?.fetchedAt, store, t]);
 
       React.useEffect(() => {
         if (pinned && panelRef.current && typeof panelRef.current.focus === 'function') {
@@ -1499,10 +1908,13 @@ window.__ModuleLoader__.load({
         }
       }, [pinned, panelRef]);
 
-      const pos = useFloatingPosition(anchorEl, panelRef, 440, [
+      const pos = useFloatingPosition(anchorEl, panelRef, 460, [
         snapshot,
         state.settings.quotaDisplayMode,
+        state.settings.autoRedeem,
         state.adapters.length,
+        cycleTab,
+        cycleState.loading,
       ]);
 
       React.useEffect(() => {
@@ -1558,9 +1970,20 @@ window.__ModuleLoader__.load({
         ? `${t('pop.pinnedPrefix')}: ${pinnedAdapterObj?.name || state.settings.pinnedAdapterId}`
         : `${t('pop.autoFollow')}${activeModelLabel ? ` (${activeModelLabel})` : ''}`;
 
+      const autoRedeemRule = state.settings?.autoRedeem || DEFAULT_AUTO_REDEEM;
+      const autoRedeemOn = isAutoRedeemActiveForAdapter(state.settings, snapshot?.adapterId || effectiveAdapterId);
+      const isUnsynced = Boolean(
+        snapshot?.stale
+        || (snapshot && (snapshot.status === 'network_error' || snapshot.status === 'rate_limited' || snapshot.status === 'parse_error')),
+      );
+      const nowMs = Date.now();
+      const autoScopeLabel = autoRedeemRule.windowScope === 'weekly'
+        ? (zhFlag ? '仅周窗口' : 'weekly only')
+        : (autoRedeemRule.windowScope === 'both' ? (zhFlag ? '双窗口(优先5时)' : 'both (5h first)') : (zhFlag ? '仅5小时窗口' : '5h only'));
+
       const style = pos
         ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, visibility: 'visible' }
-        : { left: '-9999px', top: '-9999px', width: '420px', visibility: 'hidden' };
+        : { left: '-9999px', top: '-9999px', width: '440px', visibility: 'hidden' };
 
       return ReactDOM.createPortal(
         h('div', {
@@ -1578,6 +2001,9 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dqs-pop-title' }, headline),
               pl?.tierLabel && !String(headline || '').includes(pl.tierLabel)
                 ? h('span', { className: 'dqs-badge dqs-badge-tier' }, pl.tierLabel)
+                : null,
+              isUnsynced
+                ? h('span', { className: 'dqs-badge dqs-badge-unsynced' }, t('chip.unsynced'))
                 : null,
             ),
             h('div', { className: 'dqs-pop-head-right' },
@@ -1600,12 +2026,42 @@ window.__ModuleLoader__.load({
             ),
           ),
 
+          autoRedeemOn
+            ? h('div', { className: 'dqs-auto-banner', role: 'status' },
+                h('span', { className: 'dqs-auto-pill' }, t('pop.autoRedeemBadge')),
+                h('span', { className: 'dqs-auto-banner-text' },
+                  `${t('pop.autoRedeemRuleHint', {
+                    pct: Number(autoRedeemRule.thresholdRemainingPct).toFixed(1),
+                    used: (100 - Number(autoRedeemRule.thresholdRemainingPct)).toFixed(1),
+                  })} · ${autoScopeLabel}`,
+                ),
+              )
+            : null,
+
+          snapshot?.autoRedeemEvent
+            ? h('div', {
+                className: `dqs-auto-event ${snapshot.autoRedeemEvent.ok ? 'dqs-tier-low' : 'dqs-tier-high'}`,
+              },
+                snapshot.autoRedeemEvent.ok
+                  ? `✓ ${snapshot.autoRedeemEvent.message}`
+                  : `⚠ ${snapshot.autoRedeemEvent.message}`,
+              )
+            : null,
+
+          !snapshot
+            ? h('div', { className: 'dqs-pop-notice' },
+                loading ? t('chip.loading') : t('chip.noData'),
+              )
+            : null,
+
           snapshot?.status === 'ok' && Array.isArray(snapshot.windows) && snapshot.windows.length > 0
             ? h('div', { className: 'dqs-pop-grid' },
                 snapshot.windows.map((w) => {
                   const label = zhFlag ? w.label : (w.labelEn || w.label);
                   const tier = tierForUsedPercent(w.usedPercent);
-                  const resetStr = w.resetsAt ? formatDateTime(w.resetsAt) : '';
+                  const cd = formatResetCountdown(w.resetsAt, nowMs, zhFlag, Boolean(w.expires));
+                  const linkedTab = w.id === 'weekly' ? '7d' : (w.id === 'fiveHour' ? '5h' : null);
+                  const isLinked = Boolean(linkedTab && cycleTab === linkedTab);
                   const primaryText = mode === 'remaining'
                     ? `${t('pop.remaining')} ${w.remainingPercent}%`
                     : `${t('pop.used')} ${w.usedPercent}%`;
@@ -1619,12 +2075,25 @@ window.__ModuleLoader__.load({
                     : '';
 
                   return h(Fragment, { key: w.id },
-                    h('div', { className: 'dqs-pop-label' }, label),
-                    h('div', { className: 'dqs-pop-val' },
+                    h('div', {
+                      className: `dqs-pop-label${linkedTab ? ' dqs-pop-label-link' : ''}${isLinked ? ' dqs-pop-linked' : ''}`,
+                      onClick: linkedTab ? () => setCycleTab(linkedTab) : undefined,
+                    }, label),
+                    h('div', {
+                      className: `dqs-pop-val${isLinked ? ' dqs-pop-linked-row' : ''}`,
+                      onClick: linkedTab ? () => setCycleTab(linkedTab) : undefined,
+                    },
                       h('div', { className: 'dqs-pop-val-line' },
                         h('span', { className: `dqs-tier-${tier} dqs-strong` }, primaryText),
                         h('span', { className: 'dqs-muted' }, ` (${secondaryText})`),
-                        resetStr ? h('span', { className: 'dqs-muted' }, ` · ${w.expires ? t('pop.expires') : t('pop.reset')} ${resetStr}`) : null,
+                        cd
+                          ? h('span', { className: 'dqs-reset-wrap' },
+                              ' · ',
+                              cd.countdown ? h('span', { className: 'dqs-reset-cd' }, cd.countdown) : null,
+                              cd.countdown && cd.exact ? ' ' : null,
+                              cd.exact ? h('span', { className: 'dqs-reset-at' }, cd.exact) : null,
+                            )
+                          : null,
                       ),
                       h('div', { className: 'dqs-pop-bar-row' },
                         h('div', { className: 'dqs-bar-track' },
@@ -1676,6 +2145,14 @@ window.__ModuleLoader__.load({
                               : null,
                           );
                         })(),
+                        h(ResetCardActions, {
+                          snapshot,
+                          modelInfo,
+                          effectiveAdapterId,
+                          store,
+                          t,
+                          onInteractLock,
+                        }),
                       ),
                     )
                   : null,
@@ -1686,9 +2163,9 @@ window.__ModuleLoader__.load({
                       h('div', { className: 'dqs-pop-val' },
                         coverageBase || (zhFlag ? '套餐内全部模型' : 'All models in plan'),
                         activeModelLabel && !isPeekingOther
-                          ? h('span', null,
+                          ? h('span', { className: 'dqs-model-inline-wrap' },
                               zhFlag ? '（当前 ' : ' (active ',
-                              h('strong', { className: 'dqs-model-strong' }, activeModelLabel),
+                              h('strong', { className: 'dqs-model-strong dqs-model-nowrap', title: activeModelLabel }, activeModelLabel),
                               zhFlag ? '）' : ')',
                             )
                           : null,
@@ -1770,17 +2247,74 @@ window.__ModuleLoader__.load({
               )
             : null,
 
+          snapshot?.status === 'ok' && !isBalance && (!Array.isArray(snapshot.windows) || snapshot.windows.length === 0)
+            ? h('div', { className: 'dqs-pop-notice' }, t('pop.emptyWindows'))
+            : null,
+
           snapshot && snapshot.status !== 'ok' && !isTelemetry
             ? h('div', { className: 'dqs-pop-notice', 'data-status': snapshot.status },
                 h('div', { className: 'dqs-pop-notice-text' }, statusMsg || t('pop.settingsHint')),
                 activeModelLabel
-                  ? h('div', { className: 'dqs-pop-notice-sub' },
+                  ? h('div', { className: 'dqs-pop-notice-sub dqs-model-nowrap', title: activeModelLabel },
                       `${t('pop.currentModel')}: ${activeModelLabel}${modelInfo?.provider ? ` (${modelInfo.provider})` : ''}`,
                     )
                   : null,
                 h(IssueReportRow, { report: snapshot.issueReport, store, t }),
               )
             : null,
+
+          // Cycle-linked local usage summary strip (never spins endlessly on zero usage)
+          h('div', { className: 'dqs-cycle-box' },
+            h('div', { className: 'dqs-cycle-tabs', role: 'tablist' },
+              [
+                ['5h', t('pop.cycle5h')],
+                ['7d', t('pop.cycle7d')],
+                ['month', t('pop.cycleMonth')],
+              ].map(([id, lbl]) =>
+                h('button', {
+                  key: id,
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': cycleTab === id ? 'true' : 'false',
+                  className: 'dqs-cycle-tab',
+                  'data-active': cycleTab === id ? 'true' : 'false',
+                  onClick: () => setCycleTab(id),
+                }, lbl),
+              ),
+              cycleState.loading ? h('span', { className: 'dqs-cycle-loading' }, t('pop.cycleLoading')) : null,
+            ),
+            cycleState.error
+              ? h('div', { className: 'dqs-cycle-empty dqs-tier-high' }, cycleState.error)
+              : (() => {
+                  const cs = cycleState.data?.summary;
+                  if (!cs && cycleState.loading) return null;
+                  if (!cs || !(cs.requests > 0)) {
+                    return h('div', { className: 'dqs-cycle-empty' }, t('pop.cycleEmpty'));
+                  }
+                  const cacheExact = cs.cacheHitPercentExact ?? cs.cacheHitPercent;
+                  const cTier = cacheHitTier(cacheExact);
+                  return h('div', { className: 'dqs-cycle-metrics' },
+                    h('div', { className: 'dqs-cycle-metric' },
+                      h('span', { className: 'dqs-cycle-mlbl' }, 'Token'),
+                      h('span', { className: 'dqs-cycle-mval' }, formatTokens(cs.totalTokens || 0, zhFlag)),
+                    ),
+                    h('div', { className: 'dqs-cycle-metric' },
+                      h('span', { className: 'dqs-cycle-mlbl' }, t('dock.cachePrefix')),
+                      h('span', { className: `dqs-cycle-mval dqs-cache-${cTier}` }, cacheExact != null ? formatCachePct2(cacheExact) : '—'),
+                    ),
+                    h('div', { className: 'dqs-cycle-metric' },
+                      h('span', { className: 'dqs-cycle-mlbl' }, t('pop.speed')),
+                      h('span', { className: `dqs-cycle-mval dqs-tier-${tierForTps(cs.avgTps)}` }, cs.avgTps != null ? `${formatTps(cs.avgTps)} t/s` : '—'),
+                    ),
+                    h('div', { className: 'dqs-cycle-metric' },
+                      h('span', { className: 'dqs-cycle-mlbl' }, zhFlag ? '调用/估价' : 'Reqs/Est.'),
+                      h('span', { className: 'dqs-cycle-mval' },
+                        `${cs.requests}${cs.estCostCny > 0 ? ` · ¥${Number(cs.estCostCny).toFixed(2)}` : ''}`,
+                      ),
+                    ),
+                  );
+                })(),
+          ),
 
           h('div', { className: 'dqs-pop-controls' },
             h('div', { className: 'dqs-seg', role: 'group', 'aria-label': t('sec.displayMode') },
@@ -1867,7 +2401,11 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!shouldShow) return;
-        const unregister = store.registerActiveKey(key);
+        const unregister = store.registerActiveKey(key, {
+          provider: modelInfo.provider,
+          model: modelInfo.model,
+          adapterId: effectiveAdapterId,
+        });
         void store.fetchQuota(modelInfo.provider, modelInfo.model, effectiveAdapterId, 'poll');
         return unregister;
       }, [shouldShow, key, modelInfo.provider, modelInfo.model, effectiveAdapterId, store]);
@@ -1933,8 +2471,20 @@ window.__ModuleLoader__.load({
       const mode = settings.quotaDisplayMode || 'used';
       let bodyNode;
       let ariaSummary = '';
+      const autoRedeemChipOn = isAutoRedeemActiveForAdapter(settings, snapshot?.adapterId || effectiveAdapterId);
+      const chipUnsynced = Boolean(snapshot?.stale);
+      const autoTip = autoRedeemChipOn
+        ? ` | ${t('pop.autoRedeemBadge')}: ${t('pop.autoRedeemRuleHint', {
+            pct: Number(settings.autoRedeem.thresholdRemainingPct).toFixed(1),
+            used: (100 - Number(settings.autoRedeem.thresholdRemainingPct)).toFixed(1),
+          })}`
+        : '';
+
       if (!snapshot && loading) {
         ariaSummary = t('chip.loading');
+        bodyNode = h('span', { className: 'dqs-chip-muted' }, ariaSummary);
+      } else if (!snapshot) {
+        ariaSummary = t('chip.noData');
         bodyNode = h('span', { className: 'dqs-chip-muted' }, ariaSummary);
       } else if (snapshot && snapshot.status === 'ok' && snapshot.kind === 'balance' && snapshot.balance) {
         const tier = tierForBalance(snapshot.balance.amount);
@@ -1996,7 +2546,7 @@ window.__ModuleLoader__.load({
         ariaSummary = `${shortName} · ${statusTag}`;
         bodyNode = h('span', { className: 'dqs-chip-muted' }, ariaSummary);
       } else {
-        ariaSummary = t('chip.loading');
+        ariaSummary = t('chip.noData');
         bodyNode = h('span', { className: 'dqs-chip-muted' }, ariaSummary);
       }
 
@@ -2004,16 +2554,21 @@ window.__ModuleLoader__.load({
         h('button', {
           ref: chipRef,
           type: 'button',
-          className: `dqs-chip dqs-chip-${placement}`,
+          className: `dqs-chip dqs-chip-${placement}${autoRedeemChipOn ? ' dqs-chip-has-auto' : ''}`,
           'data-loading': loading ? 'true' : 'false',
           'aria-expanded': open ? 'true' : 'false',
           'aria-haspopup': 'dialog',
-          'aria-label': `${t('chip.ariaPrefix')}${ariaSummary}`,
+          'aria-label': `${t('chip.ariaPrefix')}${ariaSummary}${autoTip}`,
+          title: `${ariaSummary}${chipUnsynced ? ` (${t('chip.unsynced')})` : ''}${autoTip}`,
           onMouseEnter: handleEnter,
           onMouseLeave: scheduleHoverClose,
           onClick: handleClick,
         },
           bodyNode,
+          chipUnsynced ? h('span', { className: 'dqs-chip-unsynced' }, t('chip.unsynced')) : null,
+          autoRedeemChipOn
+            ? h('span', { className: 'dqs-chip-auto-tag' }, t('pop.autoRedeemBadge'))
+            : null,
           loading ? h('span', { className: 'dqs-spin', 'aria-hidden': 'true' }) : null,
         ),
         open
@@ -2024,6 +2579,7 @@ window.__ModuleLoader__.load({
               snapshot,
               loading,
               modelInfo,
+              effectiveAdapterId,
               store,
               state,
               t,
@@ -2056,6 +2612,8 @@ window.__ModuleLoader__.load({
       const [excludedModels, setExcludedModels] = React.useState(() => new Set());
       const [data, setData] = React.useState(null);
       const [loading, setLoading] = React.useState(true);
+      const [error, setError] = React.useState('');
+      const [reloadNonce, setReloadNonce] = React.useState(0);
 
       React.useEffect(() => {
         setView(initialView || 'speed');
@@ -2083,6 +2641,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         let cancelled = false;
         setLoading(true);
+        setError('');
         void store.fetchAnalytics({
           scope,
           range,
@@ -2093,13 +2652,17 @@ window.__ModuleLoader__.load({
         }).then((res) => {
           if (!cancelled) {
             setData(res);
+            setError('');
             setLoading(false);
           }
-        }).catch(() => {
-          if (!cancelled) setLoading(false);
+        }).catch((err) => {
+          if (!cancelled) {
+            setError(err?.message || t('an.loadError'));
+            setLoading(false);
+          }
         });
         return () => { cancelled = true; };
-      }, [store, scope, range, sessionId, cwd, month, selectedModelsKey]);
+      }, [store, scope, range, sessionId, cwd, month, selectedModelsKey, reloadNonce, t]);
 
       React.useEffect(() => {
         if (panelRef.current && typeof panelRef.current.focus === 'function') {
@@ -2138,7 +2701,10 @@ window.__ModuleLoader__.load({
 
       const summary = data?.summary || {};
       const modelsBreakdown = data?.modelsBreakdown || [];
+      // One color per model for the whole Token view (table dots, legend and stacked daily bars).
       const availableModels = data?.availableModels || [];
+      // One color per model across both dashboards (tables, legends, stacked bars, hover cards).
+      const modelColorOf = makeModelColorMap([...modelsBreakdown, ...availableModels].map((m) => m.model));
       const activeCount = availableModels.filter((m) => !excludedModels.has(m.model)).length;
 
       const toggleModel = (modelName) => {
@@ -2184,7 +2750,7 @@ window.__ModuleLoader__.load({
                 item && item.models.length > 0
                   ? h('span', { className: 'dqs-cal-dots' },
                       item.models.slice(0, 3).map((mn) =>
-                        h('span', { key: mn, className: 'dqs-dot', style: { background: modelColor(mn) } }),
+                        h('span', { key: mn, className: 'dqs-dot', style: { background: modelColorOf(mn) } }),
                       ),
                     )
                   : null,
@@ -2229,6 +2795,9 @@ window.__ModuleLoader__.load({
         const yTicks = [yMax, Math.round(yMax * 0.75), Math.round(yMax * 0.5), Math.round(yMax * 0.25), 0];
 
         return h('div', { className: 'dqs-barchart-wrap' },
+          // The plot box spans exactly the bar area (above the x labels and the legend), so the
+          // gridlines line up with the bars: the 0 line is the bars' baseline.
+          h('div', { className: 'dqs-barchart-plot' },
           // Y-axis scale + dashed gridlines
           h('div', { className: 'dqs-barchart-grid' },
             yTicks.map((tick) =>
@@ -2252,14 +2821,29 @@ window.__ModuleLoader__.load({
               },
                 h('div', { className: 'dqs-barchart-bararea' },
                   h('div', { className: 'dqs-barchart-barbox', style: { height: `${pct}%` } },
-                    h('span', { className: 'dqs-barchart-val' }, formatTps(item.tps)),
-                    h('div', { className: `dqs-barchart-bar dqs-bg-${tier}` }),
+                    h('span', { className: `dqs-barchart-val dqs-tier-${tier}` }, formatTps(item.tps)),
+                    // Height already shows the speed, so the bar itself is colored by model.
+                    h('div', { className: 'dqs-barchart-bar', style: { background: modelColorOf(item.model) } }),
                   ),
                 ),
                 h('span', { className: 'dqs-barchart-xlbl' }, formatShortTime(item.endTs)),
               );
             }),
           ),
+          ),
+          (() => {
+            // Legend of the models drawn in this chart.
+            const names = [...new Set(turns.map((x) => x.model).filter(Boolean))];
+            if (names.length === 0) return null;
+            const shown = names.slice(0, 8);
+            return h('div', { className: 'dqs-trend-legend' },
+              shown.map((name) => h('span', { key: name, className: 'dqs-trend-legend-item' },
+                h('span', { className: 'dqs-dot', style: { background: modelColorOf(name) } }),
+                name,
+              )),
+              names.length > shown.length ? h('span', { className: 'dqs-trend-legend-item dqs-muted' }, `+${names.length - shown.length}`) : null,
+            );
+          })(),
         );
       };
 
@@ -2296,9 +2880,9 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'dqs-bar-tip-row' },
               h('span', { className: 'dqs-muted' }, zhFlag ? '模型型号' : 'Model'),
-              h('span', { className: 'dqs-an-mname dqs-strong' },
-                h('span', { className: 'dqs-dot', style: { background: modelColor(it.model) } }),
-                h('span', null, it.model || '—'),
+              h('span', { className: 'dqs-an-mname dqs-strong', title: it.model || '' },
+                h('span', { className: 'dqs-dot', style: { background: modelColorOf(it.model) } }),
+                h('span', { className: 'dqs-model-nowrap' }, it.model || '—'),
               ),
             ),
             h('div', { className: 'dqs-bar-tip-row' },
@@ -2382,6 +2966,7 @@ window.__ModuleLoader__.load({
                   ['recent', t('an.rangeRecent')],
                   ['today', t('an.rangeToday')],
                   ['7d', t('an.range7d')],
+                  ['30d', t('an.range30d')],
                   ['month', t('an.rangeMonth')],
                   ['all', t('an.rangeAll')],
                 ].map(([rg, lbl]) =>
@@ -2394,7 +2979,7 @@ window.__ModuleLoader__.load({
                     onClick: () => {
                       setRange(rg);
                       if (rg === 'month') setSpeedChartMode('calendar');
-                      else if (rg === 'recent') setSpeedChartMode('trend');
+                      else if (rg === 'recent' || rg === 'today' || rg === '7d' || rg === '30d') setSpeedChartMode('trend');
                     },
                   }, lbl),
                 ),
@@ -2426,7 +3011,7 @@ window.__ModuleLoader__.load({
                       'aria-pressed': active ? 'true' : 'false',
                       onClick: () => toggleModel(m.model),
                     },
-                      h('span', { className: 'dqs-dot', style: { background: modelColor(m.model, idx) } }),
+                      h('span', { className: 'dqs-dot', style: { background: modelColorOf(m.model, idx) } }),
                       h('span', null, m.model),
                     );
                   }),
@@ -2439,20 +3024,52 @@ window.__ModuleLoader__.load({
 
           // Main Content Area
           h('div', { role: 'tabpanel' },
-          loading && !data
-            ? h('div', { className: 'dqs-empty' }, t('an.loading'))
-            : view === 'speed'
-              /* ---------- SPEED DASHBOARD (Matches Screenshot 1!) ---------- */
+          error && !data
+            ? h('div', { className: 'dqs-empty-box' },
+                h('div', { className: 'dqs-tier-high' }, `${t('an.loadError')}: ${error}`),
+                h('div', { className: 'dqs-empty-actions' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dqs-mini-btn',
+                    onClick: () => setReloadNonce((n) => n + 1),
+                  }, t('pop.retry')),
+                ),
+              )
+            : loading && !data
+              ? h('div', { className: 'dqs-empty' }, t('an.loading'))
+              : view !== 'tools' && data && !(summary.requests > 0) && !(speedChartMode === 'calendar' && (data.calendarDays || []).length > 0)
+                ? h('div', { className: 'dqs-empty-box' },
+                    h('div', { className: 'dqs-muted' }, t('an.noData')),
+                    h('div', { className: 'dqs-empty-actions' },
+                      range !== '7d'
+                        ? h('button', { type: 'button', className: 'dqs-mini-btn', onClick: () => { setScope('all'); setRange('7d'); } }, t('an.switch7d'))
+                        : null,
+                      range !== 'all' || scope !== 'all'
+                        ? h('button', { type: 'button', className: 'dqs-mini-btn', onClick: () => { setScope('all'); setRange('all'); } }, t('an.switchAll'))
+                        : null,
+                      h('button', { type: 'button', className: 'dqs-mini-btn', onClick: () => setReloadNonce((n) => n + 1) }, t('pop.refresh')),
+                    ),
+                  )
+              : view === 'speed'
+              /* ---------- SPEED DASHBOARD ---------- */
               ? h('div', { className: 'dqs-an-split' },
                   h('div', { className: 'dqs-an-left' },
-                    h('div', { className: 'dqs-an-subhead' },
-                      t('an.avgSpeedHead', { models: modelsBreakdown.length, turns: summary.turns || 0 }),
+                    h('div', { className: 'dqs-an-subhead-row' },
+                      h('div', { className: 'dqs-an-subhead' },
+                        t('an.avgSpeedHead', { models: modelsBreakdown.length, turns: summary.turns || 0 }),
+                      ),
+                      h('span', { className: `dqs-tier-pill-inline dqs-tier-${avgTier}` }, tierBadgeText),
                     ),
                     h('div', { className: `dqs-an-hero dqs-tier-${avgTier}` },
                       summary.avgTps != null ? `${formatTps(summary.avgTps)}` : '—',
                       h('span', { className: 'dqs-an-hero-unit' }, ' t/s'),
                     ),
-                    h('div', { className: `dqs-tier-pill dqs-tier-${avgTier}` }, tierBadgeText),
+                    data?.updatedAt
+                      ? h('div', { className: 'dqs-an-cutoff' },
+                          `${t('an.cutoff')} ${formatShortTimeSec(data.updatedAt)}`,
+                          loading ? ` · ${t('an.updating')}` : '',
+                        )
+                      : null,
 
                     modelsBreakdown.length > 0
                       ? h(Fragment, null,
@@ -2462,7 +3079,7 @@ window.__ModuleLoader__.load({
                               h('div', {
                                 key: m.model,
                                 className: 'dqs-stack-seg',
-                                style: { width: `${Math.max(2, m.sharePercent)}%`, background: modelColor(m.model, i) },
+                                style: { width: `${Math.max(2, m.sharePercent)}%`, background: modelColorOf(m.model, i) },
                                 title: `${m.model}: ${m.sharePercent}%`,
                               }),
                             ),
@@ -2476,7 +3093,7 @@ window.__ModuleLoader__.load({
                             modelsBreakdown.slice(0, 6).map((m, i) =>
                               h('div', { key: m.model, className: 'dqs-an-tr' },
                                 h('span', { className: 'dqs-an-mname' },
-                                  h('span', { className: 'dqs-dot', style: { background: modelColor(m.model, i) } }),
+                                  h('span', { className: 'dqs-dot', style: { background: modelColorOf(m.model, i) } }),
                                   h('span', { className: 'dqs-trunc' }, m.model),
                                 ),
                                 h('span', { className: 'dqs-num' }, m.avgTps != null ? `${m.avgTps} t/s` : '—'),
@@ -2578,10 +3195,16 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'dqs-pop-val dqs-strong' }, formatTokens(summary.billedInput || 0, zhFlag)),
                         h('div', { className: 'dqs-pop-label' }, t('an.tokCacheRead')),
                         h('div', { className: 'dqs-pop-val' },
-                          h('span', { className: 'dqs-strong' }, formatTokens(summary.cacheRead || 0, zhFlag)),
-                          summary.cacheHitPercent != null
-                            ? h('span', { className: 'dqs-tier-low' }, ` (${summary.cacheHitPercent}%)`)
-                            : null,
+                          (() => {
+                            const exact = summary.cacheHitPercentExact ?? summary.cacheHitPercent;
+                            const cTier = cacheHitTier(exact);
+                            return h(Fragment, null,
+                              h('span', { className: 'dqs-strong' }, formatTokens(summary.cacheRead || 0, zhFlag)),
+                              exact != null
+                                ? h('span', { className: `dqs-cache-hero dqs-cache-${cTier}` }, ` ${formatCachePct2(exact)}`)
+                                : null,
+                            );
+                          })(),
                         ),
                         h('div', { className: 'dqs-pop-label' }, t('an.tokOutput')),
                         h('div', { className: 'dqs-pop-val dqs-strong' }, formatTokens(summary.outputTokens || 0, zhFlag)),
@@ -2604,39 +3227,83 @@ window.__ModuleLoader__.load({
                             modelsBreakdown.slice(0, 8).map((m, i) =>
                               h('div', { key: m.model, className: 'dqs-an-tr4' },
                                 h('span', { className: 'dqs-an-mname' },
-                                  h('span', { className: 'dqs-dot', style: { background: modelColor(m.model, i) } }),
+                                  h('span', { className: 'dqs-dot', style: { background: modelColorOf(m.model) } }),
                                   h('span', { className: 'dqs-trunc' }, m.model),
                                 ),
                                 h('span', { className: 'dqs-num dqs-strong' }, formatTokens(m.totalTokens, zhFlag)),
-                                h('span', { className: 'dqs-num dqs-tier-low' }, m.cacheHitPercent != null ? `${m.cacheHitPercent}%` : '—'),
+                                (() => {
+                                  const mExact = m.cacheHitPercentExact ?? m.cacheHitPercent;
+                                  return h('span', { className: `dqs-num dqs-cache-${cacheHitTier(mExact)}` }, mExact != null ? formatCachePct2(mExact) : '—');
+                                })(),
                                 h('span', { className: 'dqs-num dqs-muted' }, String(m.requests)),
                               ),
                             ),
                           )
                         : h('div', { className: 'dqs-empty' }, t('an.noData')),
                       (data?.dailySeries || []).length > 0
-                        ? h('div', { className: 'dqs-daily-bars' },
+                        ? h(Fragment, null,
+                          h('div', { className: 'dqs-daily-bars' },
                             (() => {
                               const days = (data.dailySeries || []).slice(-14);
                               const maxTok = Math.max(1, ...days.map((d) => d.totalTokens || 0));
-                              return days.map((d) =>
-                                h('div', {
-                                  key: d.day,
-                                  className: 'dqs-trend-col',
-                                  title: `${d.day}: ${formatTokens(d.totalTokens, zhFlag)} (${d.requests}${t('dock.reqsSuffix')})`,
-                                },
+                              return days.map((d) => {
+                                // Each day is one bar split by model. An older host that sends no
+                                // breakdown gets a single neutral bar for the day total.
+                                const parts = Array.isArray(d.byModel) && d.byModel.length > 0
+                                  ? d.byModel.filter((p) => p && (p.totalTokens || 0) > 0)
+                                  : ((d.totalTokens || 0) > 0 ? [{ model: '', totalTokens: d.totalTokens, requests: d.requests }] : []);
+                                const sum = parts.reduce((acc, p) => acc + (p.totalTokens || 0), 0);
+                                const tip = [
+                                  `${d.day}: ${formatTokens(d.totalTokens, zhFlag)} (${d.requests}${t('dock.reqsSuffix')})`,
+                                  ...parts.map((p) => `${p.model || '—'}: ${formatTokens(p.totalTokens, zhFlag)}${sum > 0 ? ` (${Math.round((p.totalTokens / sum) * 100)}%)` : ''}`),
+                                ].join('\n');
+                                return h('div', { key: d.day, className: 'dqs-trend-col', title: tip },
                                   h('span', { className: 'dqs-trend-val' }, formatTokens(d.totalTokens, zhFlag)),
                                   h('div', { className: 'dqs-trend-bar-bg' },
-                                    h('div', {
-                                      className: 'dqs-trend-bar dqs-bg-brand',
-                                      style: { height: `${Math.max(8, Math.round((d.totalTokens / maxTok) * 100))}%` },
-                                    }),
+                                    sum > 0
+                                      ? h('div', {
+                                          className: 'dqs-trend-stack',
+                                          style: { height: `${Math.max(8, Math.round((sum / maxTok) * 100))}%` },
+                                        },
+                                          parts.map((p, idx) => h('div', {
+                                            key: `${p.model || 'total'}-${idx}`,
+                                            className: 'dqs-trend-seg',
+                                            style: {
+                                              height: `${((p.totalTokens || 0) / sum) * 100}%`,
+                                              background: p.model ? modelColorOf(p.model) : 'var(--dsw-alias-interactive-bg-active)',
+                                            },
+                                          })),
+                                        )
+                                      : null,
                                   ),
                                   h('span', { className: 'dqs-trend-lbl' }, d.day.slice(5)),
-                                ),
-                              );
+                                );
+                              });
                             })(),
-                          )
+                          ),
+                          (() => {
+                            // Legend of the models that actually appear in the displayed days.
+                            const totals = new Map();
+                            for (const d of (data.dailySeries || []).slice(-14)) {
+                              for (const p of d.byModel || []) {
+                                if (!p || !p.model) continue;
+                                totals.set(p.model, (totals.get(p.model) || 0) + (p.totalTokens || 0));
+                              }
+                            }
+                            const names = [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+                            if (names.length === 0) return null;
+                            const shown = names.slice(0, 8);
+                            return h('div', { className: 'dqs-trend-legend' },
+                              shown.map((name) => h('span', { key: name, className: 'dqs-trend-legend-item', title: `${name}: ${formatTokens(totals.get(name), zhFlag)}` },
+                                h('span', { className: 'dqs-dot', style: { background: modelColorOf(name) } }),
+                                name,
+                              )),
+                              names.length > shown.length
+                                ? h('span', { className: 'dqs-trend-legend-item dqs-muted' }, `+${names.length - shown.length}`)
+                                : null,
+                            );
+                          })(),
+                        )
                         : null,
                     ),
                   )
@@ -2884,7 +3551,11 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!settings.enabled || !settings.statusbarEnabled) return;
-        const unregQuota = store.registerActiveKey(quotaKey);
+        const unregQuota = store.registerActiveKey(quotaKey, {
+          provider: modelInfo.provider,
+          model: modelInfo.model,
+          adapterId: effectiveAdapterId,
+        });
         const unregDock = store.registerDockKey(sessionId, cwd);
         void store.fetchQuota(modelInfo.provider, modelInfo.model, effectiveAdapterId, 'poll');
         void store.fetchDockSummary(sessionId, cwd);
@@ -3260,7 +3931,7 @@ window.__ModuleLoader__.load({
       const sessAvgTps = projectedStats && projectedStats.decodeMs > 0
         ? Math.round((projectedStats.decodeTokens / (projectedStats.decodeMs / 1000)) * 10) / 10
         : (dockSummary?.session?.avgTps ?? null);
-      const cumTokens = turnTotalTokens || (usage ? (billedInputTokens(usage) + (usage.outputTokens || 0)) : 0);
+      const cumTokens = turnTotalTokens || 0;
 
       const parts = [];
       if (modelName || avgTps != null) {
@@ -3269,8 +3940,8 @@ window.__ModuleLoader__.load({
         );
       }
       parts.push(zhFlag
-        ? `首字 ${ttftMs != null ? formatDuration(ttftMs) : '-s'}`
-        : `TTFT ${ttftMs != null ? formatDuration(ttftMs) : '-s'}`);
+        ? `出字前等待 ${ttftMs != null ? formatDuration(ttftMs) : '-s'}`
+        : `Wait ${ttftMs != null ? formatDuration(ttftMs) : '-s'}`);
       if (outTok > 0 && decodeMs > 0) {
         parts.push(zhFlag
           ? `输出 ${formatCount(outTok)} token / 生成 ${(decodeMs / 1000).toFixed(1)}s`
@@ -3323,6 +3994,288 @@ window.__ModuleLoader__.load({
 
     function BundleConfigCard(props) {
       return props.view === 'summary' ? null : h(SettingsCard, props);
+    }
+
+    function AutoRedeemSettingsSection({ settings, busy, store, zhFlag, setNotice, setBusy }) {
+      const rule = settings.autoRedeem || DEFAULT_AUTO_REDEEM;
+      const [thresholdDraft, setThresholdDraft] = React.useState(String(rule.thresholdRemainingPct ?? 5.0));
+      const [minResetDraft, setMinResetDraft] = React.useState(String(rule.minMinutesBeforeReset ?? 15));
+      const [scopeDraft, setScopeDraft] = React.useState(rule.windowScope || 'fiveHour');
+      const [cooldownDraft, setCooldownDraft] = React.useState(String(rule.cooldownSec ?? 300));
+      const [maxPerDayDraft, setMaxPerDayDraft] = React.useState(String(rule.maxPerDay ?? 3));
+      const [pendingConfirm, setPendingConfirm] = React.useState(null); // { nextEnabled, patch }
+      const [history, setHistory] = React.useState([]);
+      const [historyOpen, setHistoryOpen] = React.useState(false);
+
+      React.useEffect(() => {
+        setThresholdDraft(String(rule.thresholdRemainingPct ?? 5.0));
+        setMinResetDraft(String(rule.minMinutesBeforeReset ?? 15));
+        setScopeDraft(rule.windowScope || 'fiveHour');
+        setCooldownDraft(String(rule.cooldownSec ?? 300));
+        setMaxPerDayDraft(String(rule.maxPerDay ?? 3));
+      }, [rule.thresholdRemainingPct, rule.minMinutesBeforeReset, rule.windowScope, rule.cooldownSec, rule.maxPerDay]);
+
+      const loadHistory = React.useCallback(async () => {
+        try {
+          const res = await store.listAutoRedeemHistory();
+          setHistory(Array.isArray(res?.history) ? res.history : []);
+        } catch {}
+      }, [store]);
+
+      React.useEffect(() => {
+        if (historyOpen) void loadHistory();
+      }, [historyOpen, loadHistory]);
+
+      const buildDraftRule = (enabledVal) => {
+        const parsedThr = Number(thresholdDraft);
+        const thresholdRemainingPct = Number.isFinite(parsedThr)
+          ? Math.max(0.1, Math.min(99.9, Math.round(parsedThr * 10) / 10))
+          : 5.0;
+        const parsedMin = Number(minResetDraft);
+        const minMinutesBeforeReset = Number.isFinite(parsedMin) ? Math.max(0, Math.min(1440, Math.round(parsedMin))) : 15;
+        const parsedCd = Number(cooldownDraft);
+        const cooldownSec = Number.isFinite(parsedCd) ? Math.max(60, Math.min(86400, Math.round(parsedCd))) : 300;
+        const parsedMax = Number(maxPerDayDraft);
+        const maxPerDay = Number.isFinite(parsedMax) ? Math.max(1, Math.min(20, Math.round(parsedMax))) : 3;
+        return {
+          enabled: Boolean(enabledVal),
+          thresholdRemainingPct,
+          minMinutesBeforeReset,
+          windowScope: scopeDraft,
+          cooldownSec,
+          maxPerDay,
+          adapterIds: Array.isArray(rule.adapterIds) ? rule.adapterIds : [],
+        };
+      };
+
+      const parsedPreview = (() => {
+        const n = Number(thresholdDraft);
+        return Number.isFinite(n) ? Math.max(0.1, Math.min(99.9, Math.round(n * 10) / 10)) : 5.0;
+      })();
+
+      const handleDisableNow = async () => {
+        setPendingConfirm(null);
+        setBusy(true);
+        setNotice(null);
+        try {
+          await store.updateSettings({ autoRedeem: { ...buildDraftRule(false) } });
+          setNotice({ kind: 'success', text: zhFlag ? '已关闭自动使用重置卡' : 'Auto-redeem disabled' });
+        } catch (err) {
+          setNotice({ kind: 'error', text: err?.message || String(err) });
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const commitConfirmed = async () => {
+        if (!pendingConfirm) return;
+        const patchRule = pendingConfirm.patch;
+        setPendingConfirm(null);
+        setBusy(true);
+        setNotice(null);
+        try {
+          await store.updateSettings({ autoRedeem: patchRule }, { autoRedeemConfirmed: true });
+          setNotice({
+            kind: 'success',
+            text: zhFlag
+              ? `已确认启用自动使用重置卡（剩余 ≤ ${patchRule.thresholdRemainingPct.toFixed(1)}% 触发）`
+              : `Auto-redeem confirmed (≤ ${patchRule.thresholdRemainingPct.toFixed(1)}% remaining)`,
+          });
+          if (historyOpen) void loadHistory();
+        } catch (err) {
+          setNotice({ kind: 'error', text: err?.message || String(err) });
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const isActive = rule.enabled === true && Number(rule.confirmedAt) > 0;
+      const scopeText = (sc) => sc === 'weekly'
+        ? (zhFlag ? '仅本周窗口' : 'Weekly only')
+        : (sc === 'both' ? (zhFlag ? '双窗口（优先 5 小时）' : 'Both (5h first)') : (zhFlag ? '仅 5 小时窗口' : '5h only'));
+
+      return h('div', { className: 'dqs-row dqs-row-block dqs-auto-sec' },
+        h('div', { className: 'dqs-auto-sec-head' },
+          h('div', { className: 'dqs-copy' },
+            h('span', { className: 'dqs-label dqs-auto-sec-title' },
+              zhFlag ? '自动使用重置卡（规则驱动）' : 'Auto-redeem reset cards (rule-driven)',
+              isActive
+                ? h('span', { className: 'dqs-auto-pill', style: { marginLeft: '6px' } }, zhFlag ? '已开启' : 'ON')
+                : h('span', { className: 'dqs-badge', style: { marginLeft: '6px' } }, zhFlag ? '未开启' : 'OFF'),
+            ),
+            h('span', { className: 'dqs-hint' },
+              zhFlag
+                ? '阈值支持低至 0.1%（避免浪费额度），启用或修改启用中规则需二次点击确认；开启后会在配额胶囊与浮层显著标注「自动使用重置卡」。仅在界面可用，Agent 工具无权限操作。'
+                : 'Supports thresholds down to 0.1% remaining. Requires secondary confirmation when enabling or changing active rules. Prominently marked on quota displays. UI-only (blocked from Agent tools).',
+            ),
+          ),
+        ),
+
+        h('div', { className: 'dqs-form-grid', style: { marginTop: '8px' } },
+          h('div', { className: 'dqs-field' },
+            h('label', { className: 'dqs-field-label' },
+              zhFlag
+                ? `触发剩余百分比（≤ ${parsedPreview.toFixed(1)}%，即已用 ≥ ${(100 - parsedPreview).toFixed(1)}%）`
+                : `Trigger remaining % (≤ ${parsedPreview.toFixed(1)}%, used ≥ ${(100 - parsedPreview).toFixed(1)}%)`,
+            ),
+            h('div', { className: 'dqs-inline' },
+              h('input', {
+                type: 'number',
+                className: 'dqs-input',
+                min: '0.1',
+                max: '99.9',
+                step: '0.1',
+                disabled: busy,
+                value: thresholdDraft,
+                onChange: (e) => setThresholdDraft(e.currentTarget.value),
+              }),
+              h('span', { className: 'dqs-muted' }, '%'),
+            ),
+            h('div', { className: 'dqs-preset-row', style: { marginTop: '4px' } },
+              ['0.1', '0.5', '1.0', '5.0', '10.0'].map((presetVal) =>
+                h('button', {
+                  key: presetVal,
+                  type: 'button',
+                  className: 'dqs-mini-btn',
+                  disabled: busy,
+                  onClick: () => setThresholdDraft(presetVal),
+                }, `${presetVal}%`),
+              ),
+            ),
+          ),
+          h('div', { className: 'dqs-field' },
+            h('label', { className: 'dqs-field-label' }, zhFlag ? '适用额度窗口' : 'Eligible window'),
+            h('select', {
+              className: 'dqs-select',
+              disabled: busy,
+              value: scopeDraft,
+              onChange: (e) => setScopeDraft(e.currentTarget.value),
+            },
+              h('option', { value: 'fiveHour' }, scopeText('fiveHour')),
+              h('option', { value: 'weekly' }, scopeText('weekly')),
+              h('option', { value: 'both' }, scopeText('both')),
+            ),
+          ),
+          h('div', { className: 'dqs-field' },
+            h('label', { className: 'dqs-field-label' }, zhFlag ? '距自然重置至少保留（分钟）' : 'Min minutes before natural reset'),
+            h('input', {
+              type: 'number',
+              className: 'dqs-input',
+              min: '0',
+              max: '1440',
+              step: '1',
+              disabled: busy,
+              value: minResetDraft,
+              onChange: (e) => setMinResetDraft(e.currentTarget.value),
+            }),
+          ),
+          h('div', { className: 'dqs-field' },
+            h('label', { className: 'dqs-field-label' }, zhFlag ? '冷却时间（秒）' : 'Cooldown (sec)'),
+            h('input', {
+              type: 'number',
+              className: 'dqs-input',
+              min: '60',
+              max: '86400',
+              step: '30',
+              disabled: busy,
+              value: cooldownDraft,
+              onChange: (e) => setCooldownDraft(e.currentTarget.value),
+            }),
+          ),
+          h('div', { className: 'dqs-field' },
+            h('label', { className: 'dqs-field-label' }, zhFlag ? '每日上限（张）' : 'Max cards per day'),
+            h('input', {
+              type: 'number',
+              className: 'dqs-input',
+              min: '1',
+              max: '20',
+              step: '1',
+              disabled: busy,
+              value: maxPerDayDraft,
+              onChange: (e) => setMaxPerDayDraft(e.currentTarget.value),
+            }),
+          ),
+        ),
+
+        pendingConfirm
+          ? h('div', { className: 'dqs-auto-confirm', role: 'alertdialog' },
+              h('div', { className: 'dqs-auto-confirm-title' },
+                zhFlag ? '⚠ 二次确认：即将开启/更新自动使用重置卡' : '⚠ Confirm auto-redeem rule',
+              ),
+              h('div', { className: 'dqs-hint' },
+                zhFlag
+                  ? `当 ${scopeText(pendingConfirm.patch.windowScope)} 剩余额度 ≤ ${pendingConfirm.patch.thresholdRemainingPct.toFixed(1)}%（已用 ≥ ${(100 - pendingConfirm.patch.thresholdRemainingPct).toFixed(1)}%），且距自然重置 ≥ ${pendingConfirm.patch.minMinutesBeforeReset} 分钟时，插件将自动消耗 1 张可用重置卡（不可撤销；每日最多 ${pendingConfirm.patch.maxPerDay} 张，冷却 ${pendingConfirm.patch.cooldownSec} 秒）。`
+                  : `When ${scopeText(pendingConfirm.patch.windowScope)} has ≤ ${pendingConfirm.patch.thresholdRemainingPct.toFixed(1)}% left and ≥ ${pendingConfirm.patch.minMinutesBeforeReset}m until reset, 1 reset card will be redeemed automatically (irreversible; max ${pendingConfirm.patch.maxPerDay}/day, ${pendingConfirm.patch.cooldownSec}s cooldown).`,
+              ),
+              h('div', { className: 'dqs-drawer-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'dqs-rc-btn dqs-rc-btn-confirm',
+                  disabled: busy,
+                  onClick: () => { void commitConfirmed(); },
+                }, zhFlag ? '确认启用自动核销' : 'Confirm & enable'),
+                h('button', {
+                  type: 'button',
+                  className: 'dqs-mini-btn',
+                  disabled: busy,
+                  onClick: () => setPendingConfirm(null),
+                }, zhFlag ? '取消' : 'Cancel'),
+              ),
+            )
+          : h('div', { className: 'dqs-drawer-actions', style: { marginTop: '10px', justifyContent: 'space-between', flexWrap: 'wrap' } },
+              h('button', {
+                type: 'button',
+                className: 'dqs-mini-btn',
+                onClick: () => setHistoryOpen((v) => !v),
+              }, historyOpen ? (zhFlag ? '收起核销记录' : 'Hide history') : (zhFlag ? '查看核销记录' : 'View history')),
+              h('div', { className: 'dqs-inline' },
+                isActive
+                  ? h('button', {
+                      type: 'button',
+                      className: 'dqs-mini-btn',
+                      disabled: busy,
+                      onClick: () => { void handleDisableNow(); },
+                    }, zhFlag ? '关闭自动核销' : 'Disable')
+                  : null,
+                h('button', {
+                  type: 'button',
+                  className: 'dqs-btn',
+                  disabled: busy,
+                  onClick: () => setPendingConfirm({ patch: buildDraftRule(true) }),
+                }, isActive ? (zhFlag ? '保存并确认规则' : 'Review & save rule') : (zhFlag ? '启用自动使用重置卡…' : 'Enable auto-redeem…')),
+              ),
+            ),
+
+        historyOpen
+          ? h('div', { className: 'dqs-auto-history' },
+              history.length === 0
+                ? h('div', { className: 'dqs-hint' }, zhFlag ? '暂无自动核销记录' : 'No auto-redeem records yet')
+                : h(Fragment, null,
+                    history.slice(0, 12).map((item) =>
+                      h('div', { key: item.id, className: 'dqs-auto-hist-row' },
+                        h('span', { className: item.ok ? 'dqs-tier-low' : 'dqs-tier-high' }, item.ok ? '✓' : '✗'),
+                        h('span', { className: 'dqs-muted' }, formatDateTime(item.ts)),
+                        h('span', { className: 'dqs-trunc' }, `${item.adapterName} · ${item.windowLabel} (${item.remainingPercent ?? '—'}% ≤ ${item.thresholdRemainingPct ?? '—'}%)`),
+                        // The provider's reason, so a failing loop can be diagnosed from the list itself
+                        item.message
+                          ? h('span', { className: `dqs-auto-hist-msg${item.ok ? '' : ' dqs-tier-high'}`, title: item.message }, item.message)
+                          : null,
+                      ),
+                    ),
+                    h('div', { className: 'dqs-drawer-actions', style: { marginTop: '6px' } },
+                      h('button', {
+                        type: 'button',
+                        className: 'dqs-mini-btn',
+                        onClick: async () => {
+                          await store.clearAutoRedeemHistory();
+                          setHistory([]);
+                        },
+                      }, zhFlag ? '清空记录' : 'Clear history'),
+                    ),
+                  ),
+            )
+          : null,
+      );
     }
 
     function SettingsCard({ store, t: tProp }) {
@@ -3923,6 +4876,15 @@ window.__ModuleLoader__.load({
                         h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
                       ),
                     ),
+                    h(AutoRedeemSettingsSection, {
+                      settings,
+                      busy,
+                      store,
+                      zhFlag,
+                      setNotice,
+                      setBusy,
+                    }),
+
                     h('div', { className: 'dqs-row' },
                       h('div', { className: 'dqs-copy' },
                         h('span', { className: 'dqs-label' }, t('sec.localDiscovery')),
@@ -4533,7 +5495,7 @@ window.__ModuleLoader__.load({
 /* Quota chip — borderless transparent resting chrome matching DSH ModelSelect */
 .dqs-chip{
   display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;
-  height:28px;max-width:260px;padding:0 8px;border:none;
+  height:28px;max-width:380px;padding:0 8px;border:none;
   border-radius:var(--dsw-radius-sm,8px);overflow:hidden;
   background:transparent;
   color:var(--dsw-alias-label-secondary);font:inherit;font-size:12.5px;font-weight:500;
@@ -4546,6 +5508,109 @@ window.__ModuleLoader__.load({
 }
 .dqs-chip-sep{color:var(--dsw-alias-separator-primary);font-weight:400;margin:0 1px}
 .dqs-chip-muted{color:var(--dsw-alias-label-tertiary);font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.dqs-chip-unsynced{
+  flex:none;font-size:10px;line-height:1.2;padding:1px 5px;border-radius:999px;
+  border:1px solid var(--dsw-alias-state-warn-primary);
+  color:var(--dsw-alias-state-warn-primary);font-weight:600;
+}
+.dqs-chip-auto-tag,.dqs-auto-pill{
+  flex:none;display:inline-flex;align-items:center;
+  font-size:10.5px;line-height:1.2;padding:2px 6px;border-radius:999px;
+  border:1px solid var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));
+  color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));
+  background:var(--dsw-alias-interactive-bg-hover);font-weight:600;white-space:nowrap;
+}
+.dqs-auto-banner{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  margin-bottom:10px;padding:7px 9px;border-radius:9px;
+  border:1px solid var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));
+  background:var(--dsw-alias-interactive-bg-hover);font-size:11.5px;line-height:1.4;
+}
+.dqs-auto-banner-text{color:var(--dsw-alias-label-secondary)}
+.dqs-auto-event{
+  margin-bottom:8px;padding:5px 8px;border-radius:7px;font-size:11.5px;
+  background:var(--dsw-alias-interactive-bg-hover);
+}
+.dqs-auto-sec{
+  border-radius:10px;padding:10px 12px !important;margin:6px 0;
+  border:1px solid var(--dsw-alias-border-l2) !important;
+  background:var(--dsw-alias-bg-layer-3,transparent);
+}
+.dqs-auto-confirm{
+  margin-top:10px;padding:10px 12px;border-radius:8px;
+  border:1px solid var(--dsw-alias-state-warn-primary);
+  background:var(--dsw-alias-interactive-bg-hover);
+  display:flex;flex-direction:column;gap:6px;
+}
+.dqs-auto-confirm-title{font-size:12.5px;font-weight:700;color:var(--dsw-alias-state-warn-primary)}
+.dqs-auto-history{
+  margin-top:8px;padding-top:8px;border-top:1px dashed var(--dsw-alias-border-l2);
+  display:flex;flex-direction:column;gap:4px;
+}
+.dqs-auto-hist-row{
+  display:grid;grid-template-columns:14px max-content minmax(0,1fr);gap:8px;
+  align-items:center;font-size:11px;font-variant-numeric:tabular-nums;
+}
+.dqs-auto-hist-msg{
+  grid-column:1 / -1;color:var(--dsw-alias-label-secondary);
+  font-size:11px;line-height:1.45;word-break:break-word;
+}
+.dqs-badge-unsynced{
+  color:var(--dsw-alias-state-warn-primary);
+  border-color:var(--dsw-alias-state-warn-primary);
+  font-weight:600;
+}
+.dqs-reset-wrap{white-space:nowrap}
+.dqs-reset-cd{color:var(--dsw-alias-label-secondary);font-weight:600}
+.dqs-reset-at{color:var(--dsw-alias-label-tertiary);font-size:11px}
+.dqs-pop-label-link{cursor:pointer}
+.dqs-pop-label-link:hover{color:var(--dsw-alias-label-primary)}
+.dqs-pop-linked{color:var(--dsw-alias-label-primary);font-weight:600}
+.dqs-pop-linked-row{cursor:pointer}
+.dqs-model-inline-wrap{display:inline-flex;align-items:baseline;max-width:100%;vertical-align:bottom}
+.dqs-model-nowrap{display:inline-block;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.dqs-cycle-box{
+  margin-top:10px;padding:8px 10px;border-radius:9px;
+  border:1px solid var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-bg-layer-3,transparent);
+}
+.dqs-cycle-tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.dqs-cycle-tab{
+  appearance:none;border:1px solid transparent;border-radius:6px;background:transparent;
+  color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11px;padding:2px 8px;cursor:pointer;
+}
+.dqs-cycle-tab[data-active="true"]{
+  border-color:var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-interactive-bg-hover);
+  color:var(--dsw-alias-label-primary);font-weight:600;
+}
+.dqs-cycle-loading{margin-left:auto;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.dqs-cycle-empty{margin-top:6px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
+.dqs-cycle-metrics{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px;
+}
+.dqs-cycle-metric{display:flex;flex-direction:column;gap:1px;min-width:0}
+.dqs-cycle-mlbl{font-size:10.5px;color:var(--dsw-alias-label-tertiary)}
+.dqs-cycle-mval{font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 4-tier cache hit rate colors */
+.dqs-cache-excellent{color:var(--dsw-alias-state-success-primary);font-weight:700}
+.dqs-cache-good{color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));font-weight:600}
+.dqs-cache-fair{color:var(--dsw-alias-state-warn-primary);font-weight:600}
+.dqs-cache-low{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-error));font-weight:600}
+.dqs-cache-neutral{color:var(--dsw-alias-label-tertiary)}
+.dqs-cache-hero{font-size:14px;font-variant-numeric:tabular-nums}
+.dqs-an-subhead-row{display:flex;align-items:flex-start;justify-content:space-between;gap:6px}
+.dqs-tier-pill-inline{
+  flex:none;padding:1px 7px;border-radius:999px;border:1px solid currentColor;
+  font-size:10.5px;font-weight:600;white-space:nowrap;
+}
+.dqs-an-cutoff{font-size:11px;color:var(--dsw-alias-label-tertiary);margin-top:2px;font-variant-numeric:tabular-nums}
+.dqs-empty-box{
+  padding:26px 14px;text-align:center;border:1px dashed var(--dsw-alias-border-l2);
+  border-radius:10px;margin-top:10px;display:flex;flex-direction:column;align-items:center;gap:10px;
+  font-size:12.5px;
+}
+.dqs-empty-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center}
 .dqs-spin{
   width:10px;height:10px;border-radius:50%;
   border:1.5px solid var(--dsw-alias-border-l1);
@@ -4627,6 +5692,20 @@ window.__ModuleLoader__.load({
 }
 .dqs-issue-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .dqs-issue-status{font-size:11.5px}
+.dqs-rc-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+.dqs-rc-row{display:inline-flex;align-items:center;gap:4px}
+.dqs-rc-btn{
+  appearance:none;padding:2px 8px;border-radius:6px;cursor:pointer;
+  border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);
+  color:var(--dsw-alias-label-primary);font:inherit;font-size:11px;line-height:1.4;white-space:nowrap;
+}
+.dqs-rc-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+.dqs-rc-btn:disabled{opacity:.5;cursor:default}
+.dqs-rc-btn-confirm{
+  border-color:var(--dsw-alias-state-warn-primary);
+  color:var(--dsw-alias-state-warn-primary);font-weight:600;
+}
+.dqs-rc-feedback{flex-basis:100%;font-size:11px;line-height:1.4}
 .dqs-pop-controls{
   display:flex;align-items:center;gap:6px;flex-wrap:wrap;
   margin-top:11px;padding-top:9px;border-top:1px solid var(--dsw-alias-border-l2);
@@ -4805,6 +5884,12 @@ window.__ModuleLoader__.load({
 }
 .dqs-trend-bar{width:100%;border-radius:4px 4px 0 0;transition:height .2s ease}
 .dqs-trend-lbl{font-size:9.5px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.dqs-trend-stack{width:100%;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;border-radius:4px 4px 0 0;transition:height .2s ease}
+.dqs-trend-seg{width:100%;flex:0 0 auto;min-height:0}
+/* A hairline in the track's own color separates neighbouring models. */
+.dqs-trend-seg + .dqs-trend-seg{box-shadow:inset 0 1px 0 var(--dsw-alias-interactive-bg-hover)}
+.dqs-trend-legend{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px;font-size:10.5px;color:var(--dsw-alias-label-secondary)}
+.dqs-trend-legend-item{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dqs-tok-grid{margin-top:12px}
 .dqs-tool-badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .dqs-tool-list{display:flex;flex-direction:column;gap:8px}
@@ -4902,17 +5987,20 @@ window.__ModuleLoader__.load({
 /* Y-axis Speed Bar Chart & Floating Hover Detail Card (Screenshot 1) */
 .dqs-span-lbl{font-size:11px;white-space:nowrap}
 .dqs-barchart-wrap{
-  position:relative;height:256px;margin-top:8px;padding:12px 6px 24px 36px;box-sizing:border-box;
+  position:relative;height:286px;margin-top:8px;padding:12px 6px 12px 36px;box-sizing:border-box;
+  display:flex;flex-direction:column;
 }
+/* The plot box: gridlines and bars share it, so the 0 line is the bars' baseline. */
+.dqs-barchart-plot{position:relative;flex:1 1 auto;min-height:0;display:flex}
 .dqs-barchart-grid{
-  position:absolute;inset:12px 6px 26px 0;
+  position:absolute;left:-30px;right:6px;top:0;bottom:21px;
   display:flex;flex-direction:column;justify-content:space-between;pointer-events:none;
 }
 .dqs-barchart-gridrow{display:flex;align-items:center;gap:8px;height:0}
 .dqs-barchart-ytick{width:28px;text-align:right;font-size:10.5px;color:var(--dsw-alias-label-tertiary)}
 .dqs-barchart-gline{flex:1;border-top:1px dashed var(--dsw-alias-border-l2)}
 .dqs-barchart-bars{
-  position:relative;z-index:1;height:100%;display:flex;align-items:stretch;gap:8px;
+  position:relative;z-index:1;flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:stretch;gap:8px;
 }
 .dqs-barchart-col{
   flex:1;min-width:26px;display:flex;flex-direction:column;align-items:center;cursor:pointer;
