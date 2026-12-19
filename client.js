@@ -2599,6 +2599,121 @@ window.__ModuleLoader__.load({
     /* =========================================================================
      * 3. ZCode-Style Clickable Analytics Dashboard Popover (Speed / Tokens / Tools)
      * ======================================================================= */
+    /** Width of a rendered element, kept up to date while it or its content changes. */
+    function useElementWidth(ref, deps) {
+      const [width, setWidth] = React.useState(0);
+      React.useLayoutEffect(() => {
+        const el = ref.current;
+        if (!el) return undefined;
+        const update = () => setWidth(el.clientWidth);
+        update();
+        if (typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(update);
+        observer.observe(el);
+        return () => observer.disconnect();
+      }, deps);
+      return width;
+    }
+
+    /**
+     * How many items share one label. A label is about `labelWidth` wide, so when the items are
+     * denser than that only every n-th one is labelled (see isLabelled).
+     */
+    function useLabelEvery(count, width, labelWidth) {
+      return width > 0 && count > 0 ? Math.max(1, Math.ceil((labelWidth * count) / width)) : 1;
+    }
+
+    /** The last item is always labelled; before it, one label per `every` items. */
+    function isLabelled(index, last, every) {
+      return (index - last) % every === 0;
+    }
+
+    /** Hidden labels keep their place, so the bars' baseline does not move. */
+    const HIDDEN_LABEL = { visibility: 'hidden' };
+
+    /**
+     * Bars layer of the speed chart. The bars always fit the available width: they shrink and the
+     * gap narrows instead of overflowing the card. Once they are too narrow for one label each,
+     * only every n-th speed and time label is drawn, always including the last one.
+     */
+    function SpeedBars({ turns, yMax, hoveredBar, setHoveredBar, colorOf }) {
+      const ref = React.useRef(null);
+      const width = useElementWidth(ref, [turns.length]);
+      const every = useLabelEvery(turns.length, width, 34); // one speed label is about 34px
+      const last = turns.length - 1;
+      return h('div', { className: 'dqs-barchart-bars', ref },
+        turns.map((item, idx) => {
+          const pct = Math.max(4, Math.min(100, ((item.tps || 0) / yMax) * 100));
+          const tier = tierForTps(item.tps);
+          const isHot = hoveredBar && hoveredBar.item.key === item.key;
+          const labelled = isLabelled(idx, last, every);
+          return h('div', {
+            key: item.key || idx,
+            className: `dqs-barchart-col${isHot ? ' dqs-barchart-hot' : ''}`,
+            onMouseEnter: (e) => setHoveredBar({ item, rect: e.currentTarget.getBoundingClientRect() }),
+            onMouseLeave: () => setHoveredBar((prev) => (prev && prev.item.key === item.key ? null : prev)),
+          },
+            h('div', { className: 'dqs-barchart-bararea' },
+              h('div', { className: 'dqs-barchart-barbox', style: { height: `${pct}%` } },
+                h('span', { className: `dqs-barchart-val dqs-tier-${tier}`, style: labelled ? undefined : HIDDEN_LABEL }, formatTps(item.tps)),
+                // Height already shows the speed, so the bar itself is colored by model.
+                h('div', { className: 'dqs-barchart-bar', style: { background: colorOf(item.model) } }),
+              ),
+            ),
+            h('span', { className: 'dqs-barchart-xlbl', style: labelled ? undefined : HIDDEN_LABEL }, formatShortTime(item.endTs)),
+          );
+       }),
+     );
+    }
+
+    /**
+     * The daily token chart: one bar per day, stacked by model. It fits the available width the
+     * same way as the speed chart, and its labels thin out the same way when the days are dense.
+     */
+    function DailyBars({ days, colorOf, zh, reqsSuffix }) {
+      const ref = React.useRef(null);
+      const width = useElementWidth(ref, [days.length]);
+      const every = useLabelEvery(days.length, width, 40); // a token amount such as "270.3亿" is about 40px
+      const last = days.length - 1;
+      const maxTok = Math.max(1, ...days.map((d) => d.totalTokens || 0));
+      return h('div', { className: 'dqs-daily-bars', ref },
+        days.map((d, idx) => {
+          // Each day is one bar split by model. An older host that sends no breakdown gets a
+          // single neutral bar for the day total.
+          const parts = Array.isArray(d.byModel) && d.byModel.length > 0
+            ? d.byModel.filter((p) => p && (p.totalTokens || 0) > 0)
+            : ((d.totalTokens || 0) > 0 ? [{ model: '', totalTokens: d.totalTokens, requests: d.requests }] : []);
+          const sum = parts.reduce((acc, p) => acc + (p.totalTokens || 0), 0);
+          const tip = [
+            `${d.day}: ${formatTokens(d.totalTokens, zh)} (${d.requests}${reqsSuffix})`,
+            ...parts.map((p) => `${p.model || '—'}: ${formatTokens(p.totalTokens, zh)}${sum > 0 ? ` (${Math.round((p.totalTokens / sum) * 100)}%)` : ''}`),
+          ].join('\n');
+          const labelled = isLabelled(idx, last, every);
+          return h('div', { key: d.day, className: 'dqs-trend-col', title: tip },
+            h('span', { className: 'dqs-trend-val', style: labelled ? undefined : HIDDEN_LABEL }, formatTokens(d.totalTokens, zh)),
+            h('div', { className: 'dqs-trend-bar-bg' },
+              sum > 0
+                ? h('div', {
+                    className: 'dqs-trend-stack',
+                    style: { height: `${Math.max(8, Math.round((sum / maxTok) * 100))}%` },
+                  },
+                  parts.map((p, pIdx) => h('div', {
+                    key: `${p.model || 'total'}-${pIdx}`,
+                    className: 'dqs-trend-seg',
+                    style: {
+                      height: `${((p.totalTokens || 0) / sum) * 100}%`,
+                      background: p.model ? colorOf(p.model) : 'var(--dsw-alias-interactive-bg-active)',
+                    },
+                  })),
+                )
+                : null,
+            ),
+            h('span', { className: 'dqs-trend-lbl', style: labelled ? undefined : HIDDEN_LABEL }, d.day.slice(5)),
+          );
+        }),
+      );
+    }
+
     function AnalyticsPopover({ anchorEl, initialView, initialScope, initialRange, sessionId, cwd, store, t, onClose }) {
       const panelRef = React.useRef(null);
       const zhFlag = isZhLocale(t);
@@ -2805,31 +2920,10 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'dqs-barchart-ytick' }, String(tick)),
                 h('span', { className: 'dqs-barchart-gline' }),
               ),
-            ),
+          ),
           ),
           // Bars layer aligned over gridlines
-          h('div', { className: 'dqs-barchart-bars' },
-            turns.map((item, idx) => {
-              const pct = Math.max(4, Math.min(100, ((item.tps || 0) / yMax) * 100));
-              const tier = tierForTps(item.tps);
-              const isHot = hoveredBar && hoveredBar.item.key === item.key;
-              return h('div', {
-                key: item.key || idx,
-                className: `dqs-barchart-col${isHot ? ' dqs-barchart-hot' : ''}`,
-                onMouseEnter: (e) => setHoveredBar({ item, rect: e.currentTarget.getBoundingClientRect() }),
-                onMouseLeave: () => setHoveredBar((prev) => (prev && prev.item.key === item.key ? null : prev)),
-              },
-                h('div', { className: 'dqs-barchart-bararea' },
-                  h('div', { className: 'dqs-barchart-barbox', style: { height: `${pct}%` } },
-                    h('span', { className: `dqs-barchart-val dqs-tier-${tier}` }, formatTps(item.tps)),
-                    // Height already shows the speed, so the bar itself is colored by model.
-                    h('div', { className: 'dqs-barchart-bar', style: { background: modelColorOf(item.model) } }),
-                  ),
-                ),
-                h('span', { className: 'dqs-barchart-xlbl' }, formatShortTime(item.endTs)),
-              );
-            }),
-          ),
+          h(SpeedBars, { turns, yMax, hoveredBar, setHoveredBar, colorOf: modelColorOf }),
           ),
           (() => {
             // Legend of the models drawn in this chart.
@@ -3242,45 +3336,7 @@ window.__ModuleLoader__.load({
                         : h('div', { className: 'dqs-empty' }, t('an.noData')),
                       (data?.dailySeries || []).length > 0
                         ? h(Fragment, null,
-                          h('div', { className: 'dqs-daily-bars' },
-                            (() => {
-                              const days = (data.dailySeries || []).slice(-14);
-                              const maxTok = Math.max(1, ...days.map((d) => d.totalTokens || 0));
-                              return days.map((d) => {
-                                // Each day is one bar split by model. An older host that sends no
-                                // breakdown gets a single neutral bar for the day total.
-                                const parts = Array.isArray(d.byModel) && d.byModel.length > 0
-                                  ? d.byModel.filter((p) => p && (p.totalTokens || 0) > 0)
-                                  : ((d.totalTokens || 0) > 0 ? [{ model: '', totalTokens: d.totalTokens, requests: d.requests }] : []);
-                                const sum = parts.reduce((acc, p) => acc + (p.totalTokens || 0), 0);
-                                const tip = [
-                                  `${d.day}: ${formatTokens(d.totalTokens, zhFlag)} (${d.requests}${t('dock.reqsSuffix')})`,
-                                  ...parts.map((p) => `${p.model || '—'}: ${formatTokens(p.totalTokens, zhFlag)}${sum > 0 ? ` (${Math.round((p.totalTokens / sum) * 100)}%)` : ''}`),
-                                ].join('\n');
-                                return h('div', { key: d.day, className: 'dqs-trend-col', title: tip },
-                                  h('span', { className: 'dqs-trend-val' }, formatTokens(d.totalTokens, zhFlag)),
-                                  h('div', { className: 'dqs-trend-bar-bg' },
-                                    sum > 0
-                                      ? h('div', {
-                                          className: 'dqs-trend-stack',
-                                          style: { height: `${Math.max(8, Math.round((sum / maxTok) * 100))}%` },
-                                        },
-                                          parts.map((p, idx) => h('div', {
-                                            key: `${p.model || 'total'}-${idx}`,
-                                            className: 'dqs-trend-seg',
-                                            style: {
-                                              height: `${((p.totalTokens || 0) / sum) * 100}%`,
-                                              background: p.model ? modelColorOf(p.model) : 'var(--dsw-alias-interactive-bg-active)',
-                                            },
-                                          })),
-                                        )
-                                      : null,
-                                  ),
-                                  h('span', { className: 'dqs-trend-lbl' }, d.day.slice(5)),
-                                );
-                              });
-                            })(),
-                          ),
+                          h(DailyBars, { days: (data.dailySeries || []).slice(-14), colorOf: modelColorOf, zh: zhFlag, reqsSuffix: t('dock.reqsSuffix') }),
                           (() => {
                             // Legend of the models that actually appear in the displayed days.
                             const totals = new Map();
@@ -3338,7 +3394,7 @@ window.__ModuleLoader__.load({
                             data.toolBreakdown.slice(0, 10).map((item) =>
                               h('div', { key: item.name, className: 'dqs-tool-row' },
                                 h('div', { className: 'dqs-tool-row-top' },
-                                  h('code', { className: 'dqs-tool-name' }, item.name),
+                                  h('code', { className: 'dqs-tool-name', title: item.name }, item.name),
                                   h('span', { className: 'dqs-tool-meta' },
                                     h('strong', null, String(item.calls)),
                                     item.errors > 0 ? h('span', { className: 'dqs-tier-high' }, ` ⊘${item.errors}`) : null,
@@ -5869,12 +5925,13 @@ window.__ModuleLoader__.load({
 .dqs-cal-tok{font-size:10px;text-align:right;color:var(--dsw-alias-label-tertiary);line-height:1.1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Trend & Daily Bar Charts */
-.dqs-trend-chart,.dqs-daily-bars{
-  display:flex;align-items:flex-end;gap:5px;height:175px;padding-top:16px;overflow-x:auto;
+/* The days share the available width: they shrink instead of scrolling or spilling over. */
+.dqs-daily-bars{
+  display:flex;align-items:flex-end;gap:5px;height:175px;padding-top:16px;
 }
 .dqs-daily-bars{height:125px;margin-top:12px;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l2)}
 .dqs-trend-col{
-  flex:1;min-width:22px;height:100%;display:flex;flex-direction:column;
+  flex:1 1 0;min-width:0;height:100%;display:flex;flex-direction:column;
   align-items:center;justify-content:flex-end;gap:3px;
 }
 .dqs-trend-val{font-size:9.5px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
@@ -5895,7 +5952,11 @@ window.__ModuleLoader__.load({
 .dqs-tool-list{display:flex;flex-direction:column;gap:8px}
 .dqs-tool-row{display:flex;flex-direction:column;gap:4px}
 .dqs-tool-row-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
-.dqs-tool-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--dsw-alias-label-primary)}
+/* A long tool name (MCP tools especially) is cut with an ellipsis; the full name is its title. */
+.dqs-tool-name{
+  flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--dsw-alias-label-primary);
+}
 .dqs-tool-meta{white-space:nowrap;font-size:11.5px}
 .dqs-empty,.dqs-empty-sm{padding:28px 12px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:12px}
 .dqs-empty-sm{padding:12px 4px}
@@ -5999,17 +6060,19 @@ window.__ModuleLoader__.load({
 .dqs-barchart-gridrow{display:flex;align-items:center;gap:8px;height:0}
 .dqs-barchart-ytick{width:28px;text-align:right;font-size:10.5px;color:var(--dsw-alias-label-tertiary)}
 .dqs-barchart-gline{flex:1;border-top:1px dashed var(--dsw-alias-border-l2)}
+/* Bars share the available width and never overflow the card: they shrink and the gap narrows. */
 .dqs-barchart-bars{
-  position:relative;z-index:1;flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:stretch;gap:8px;
+  position:relative;z-index:1;flex:1 1 auto;min-width:0;height:100%;display:flex;align-items:stretch;
+  gap:clamp(2px,1.5%,8px);
 }
 .dqs-barchart-col{
-  flex:1;min-width:26px;display:flex;flex-direction:column;align-items:center;cursor:pointer;
+  flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;cursor:pointer;
 }
 .dqs-barchart-bararea{
   flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center;
 }
 .dqs-barchart-barbox{
-  position:relative;width:16px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+  position:relative;width:min(16px,100%);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
   transition:transform .12s ease;
 }
 .dqs-barchart-col.dqs-barchart-hot .dqs-barchart-barbox{transform:scaleX(1.16)}

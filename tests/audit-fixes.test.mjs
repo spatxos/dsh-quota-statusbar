@@ -827,7 +827,8 @@ test('The daily token chart is stacked per model instead of one brand-colored ba
   assert.ok(start > 0 && end > start, 'the daily chart block exists');
   const chart = client.slice(start, end);
   assert.match(chart, /dqs-trend-seg/, 'each model is drawn as its own segment');
-  assert.match(chart, /modelColorOf\(p\.model\)/, 'segments are colored by model');
+  assert.match(chart, /colorOf\(p\.model\)/, 'segments are colored by model');
+  assert.match(chart, /h\(DailyBars, \{ days: \(data\.dailySeries \|\| \[\]\)\.slice\(-14\), colorOf: modelColorOf, zh: zhFlag/, 'the dashboard draws the chart with the shared model colors');
   assert.match(chart, /dqs-trend-legend/, 'the chart carries a legend of its models');
   assert.doesNotMatch(chart, /dqs-bg-brand/, 'no single brand-colored bar for the whole day');
   // Two models whose names hash to the same palette slot must still get different colors in one view
@@ -841,12 +842,37 @@ test('The daily token chart is stacked per model instead of one brand-colored ba
 
 test('The speed bars of the generation-speed dashboard are colored by model, not by speed tier', async () => {
   const client = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
+  const barsStart = client.indexOf('function SpeedBars(');
+  const barsEnd = client.indexOf('function AnalyticsPopover(');
+  assert.ok(barsStart > 0 && barsEnd > barsStart, 'the bars layer is its own component');
+  const bars = client.slice(barsStart, barsEnd);
   const start = client.indexOf('const renderSpeedTrend = () => {');
   const end = client.indexOf('const renderBarHoverCard = () => {');
   assert.ok(start > 0 && end > start, 'the speed trend chart exists');
   const chart = client.slice(start, end);
-  assert.match(chart, /className: 'dqs-barchart-bar', style: \{ background: modelColorOf\(item\.model\) \}/, 'each bar takes its model color');
-  assert.match(chart, /dqs-barchart-val dqs-tier-\$\{tier\}/, 'the value label still shows the speed tier');
+  assert.match(chart, /h\(SpeedBars, \{ turns, yMax, hoveredBar, setHoveredBar, colorOf: modelColorOf \}\)/, 'the chart draws its bars with the shared model colors');
+  assert.match(bars, /className: 'dqs-barchart-bar', style: \{ background: colorOf\(item\.model\) \}/, 'each bar takes its model color');
+  assert.match(bars, /dqs-barchart-val dqs-tier-\$\{tier\}/, 'the value label still shows the speed tier');
   assert.match(chart, /dqs-trend-legend/, 'the chart carries a legend of its models');
-  assert.doesNotMatch(chart, /dqs-bg-\$\{tier\}/, 'the bar itself is no longer painted by speed tier');
+  assert.doesNotMatch(chart + bars, /dqs-bg-\$\{tier\}/, 'the bar itself is no longer painted by speed tier');
+});
+
+test('Both charts fit their card however dense they are, and long tool names are cut short', async () => {
+  const client = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
+  const helpers = client.slice(client.indexOf('function useElementWidth('), client.indexOf('function AnalyticsPopover('));
+  assert.ok(helpers.length > 0, 'the chart helpers exist');
+  assert.match(helpers, /Math\.max\(1, Math\.ceil\(\(labelWidth \* count\) \/ width\)\)/, 'one label per labelWidth pixels of chart width');
+  assert.match(helpers, /return \(index - last\) % every === 0;/, 'the last item is always labelled');
+  assert.match(helpers, /ResizeObserver/, 'the label density follows the measured width');
+  assert.match(helpers, /useLabelEvery\(turns\.length, width, 34\)/, 'the speed bars thin their labels from the measured width');
+  assert.match(helpers, /useLabelEvery\(days\.length, width, 40\)/, 'the daily bars thin their labels from the measured width');
+  assert.equal((helpers.match(/isLabelled\(idx, last, every\)/g) || []).length, 2, 'both charts label the same way');
+  assert.match(client, /\.dqs-barchart-bars\{[^}]*gap:clamp\(2px,1\.5%,8px\)/, 'the speed chart gap narrows with the available width');
+  assert.match(client, /\.dqs-barchart-col\{\s*flex:1 1 0;min-width:0;/, 'speed chart columns shrink instead of keeping a minimum width');
+  assert.match(client, /\.dqs-trend-col\{\s*flex:1 1 0;min-width:0;/, 'daily chart columns shrink instead of keeping a minimum width');
+  assert.doesNotMatch(client, /min-width:(22|26)px/, 'no minimum column width can push bars past the card');
+  assert.match(client, /\.dqs-barchart-barbox\{\s*position:relative;width:min\(16px,100%\)/, 'a bar is never wider than its column');
+  assert.doesNotMatch(client, /\.dqs-daily-bars\{[^}]*overflow-x/, 'the daily chart does not start scrolling');
+  assert.match(client, /\.dqs-tool-name\{\s*flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;/, 'a long tool name is cut with an ellipsis');
+  assert.match(client, /className: 'dqs-tool-name', title: item\.name \}/, 'the full tool name stays available as a tooltip');
 });
