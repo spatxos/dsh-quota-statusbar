@@ -811,6 +811,84 @@ test('Custom relay protocols support NewAPI, OpenAI legacy billing fallback, Sub
   }
 });
 
+test('quota display controls require percentages; source help only accepts named references', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const source = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
+  const start = source.indexOf('    function hasPercentQuota(');
+  const end = source.indexOf('    function QuotaPopover(', start);
+  assert.ok(start >= 0 && end > start);
+  const { hasPercentQuota, sourceHelp } = runInNewContext(
+    source.slice(start, end) + '\n({ hasPercentQuota, sourceHelp })');
+  const plan = { status: 'ok', windows: [{ usedPercent: 0, remainingPercent: 100 }] };
+  assert.equal(hasPercentQuota(plan), true);
+  assert.equal(hasPercentQuota({ ...plan, plan: { level: 'unlimited' } }), false);
+  assert.equal(hasPercentQuota({ ...plan, kind: 'balance' }), false);
+  assert.equal(hasPercentQuota({ ...plan, status: 'network_error' }), false);
+  assert.equal(hasPercentQuota({ ...plan, windows: [] }), false);
+  assert.match(sourceHelp('dsh (EXAMPLE_KEY)', 'Refresh', false), /EXAMPLE_KEY/);
+  assert.equal(sourceHelp('unexpected source', 'Refresh', false), 'Refresh');
+});
+
+test('Floating popovers stay inside the visual viewport and safe-area insets', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const source = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
+  const start = source.indexOf('    function readSafeAreaInsets()');
+  const end = source.indexOf('    async function copyTextToClipboard(', start);
+  assert.ok(start >= 0 && end > start);
+  const pos = {};
+  let cleanup = null;
+  const added = [];
+  const removed = [];
+  const probe = { style: { cssText: '' }, remove() {} };
+  const document = { body: { appendChild() {} }, createElement: () => probe };
+  const getComputedStyle = () => ({ paddingTop: '44px', paddingRight: '0px', paddingBottom: '34px', paddingLeft: '0px' });
+  const vv = {
+    offsetLeft: 0, offsetTop: 20, width: 390, height: 500,
+    addEventListener(type, fn) { added.push(['vv:' + type, fn]); },
+    removeEventListener(type, fn) { removed.push(['vv:' + type, fn]); },
+  };
+  const window = {
+    innerWidth: 800, innerHeight: 600, visualViewport: vv,
+    addEventListener(type, fn) { added.push(['win:' + type, fn]); },
+    removeEventListener(type, fn) { removed.push(['win:' + type, fn]); },
+  };
+  const React = {
+    useState: () => [pos, value => {
+      const next = typeof value === 'function' ? value(pos) : value;
+      for (const key of Object.keys(pos)) delete pos[key];
+      Object.assign(pos, next);
+    }],
+    useLayoutEffect: effect => { cleanup = effect(); },
+  };
+  const { readSafeAreaInsets, useFloatingPosition } = runInNewContext(
+    source.slice(start, end) + '\n({ readSafeAreaInsets, useFloatingPosition })',
+    { React, window, document, getComputedStyle });
+  assert.deepEqual({ ...readSafeAreaInsets() }, { top: 44, right: 0, bottom: 34, left: 0 });
+  const anchorEl = { getBoundingClientRect: () => ({ left: 200, top: 150, width: 60, height: 40, right: 260, bottom: 190 }) };
+  const panelRef = { current: { offsetHeight: 300 } };
+  assert.deepEqual({ ...useFloatingPosition(anchorEl, panelRef, 440, []) }, { left: 12, top: 174, width: 366, maxHeight: 398 });
+  const types = added.map(([type]) => type);
+  for (const type of ['win:resize', 'win:scroll', 'vv:resize', 'vv:scroll']) assert.ok(types.includes(type), type);
+  // A keyboard-like shrink of the visual viewport repositions and caps the panel.
+  vv.height = 350;
+  const onVvResize = added.find(([type]) => type === 'vv:resize')[1];
+  onVvResize();
+  assert.deepEqual({ ...pos }, { left: 12, top: 76, width: 366, maxHeight: 248 });
+  cleanup();
+  const removedTypes = removed.map(([type]) => type);
+  for (const type of ['win:resize', 'win:scroll', 'vv:resize', 'vv:scroll']) assert.ok(removedTypes.includes(type), type);
+});
+
+test('Touch help uses an inline disclosure and touch taps do not synthesize hover', async () => {
+  const source = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
+  assert.match(source, /'aria-controls':\s*'dqs-info-panel'/);
+  assert.match(source, /id:\s*'dqs-info-panel',\s*className:\s*'dqs-info-panel',\s*role:\s*'note'/);
+  assert.match(source, /onPointerEnter:\s*handleEnter/);
+  assert.match(source, /onPointerLeave:\s*handleLeave/);
+  assert.match(source, /pointerType === 'touch'/);
+  assert.match(source, /@media \(pointer:coarse\)\{[\s\S]*?\.dqs-pop-close\{width:32px;height:32px\}/);
+});
+
 test('All 42 DSH Third-Party Providers and all 4 Custom Model API protocols are supported seamlessly', async () => {
   const dir = await makeTempDir('dqs-all-dsh-');
   try {

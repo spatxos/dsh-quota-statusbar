@@ -33,6 +33,7 @@ window.__ModuleLoader__.load({
       Bolt:'M9.2 1 2.5 9H7l-.6 6L13.5 7H9z',
       Settings: 'M6 2l.5-1h3l.5 1 1 1 2-.2 1.5 2.6-1.2 1.5v2.2l1.2 1.5-1.5 2.6-2-.2-1 1-.5 1h-3L6 14l-1-1-2 .2-1.5-2.6 1.2-1.5V6.9L1.5 5.4 3 2.8l2 .2z M10.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
       Check: 'M2.5 8l3.5 3.5L13.5 4', Close: 'M3.5 3.5l9 9m0-9-9 9',
+      Info: 'M14.5 8a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0 M8 7v4M8 4.5v.1',
       ChevronLeft: 'M10 3L5 8l5 5', ChevronRight: 'M6 3l5 5-5 5', ChevronDown: 'M3 6l5 5 5-5',
       WarningTriangle: 'M8 1.5L15 14H1z M8 6v3m0 2.2v.1',
       Refresh: 'M14 6a6 6 0 1 0 0 4 M14 2v4h-4', Plus: 'M8 2v12M2 8h12',
@@ -1786,21 +1787,59 @@ window.__ModuleLoader__.load({
     /* =========================================================================
      * Shared Portal Positioning Hook
      * ======================================================================= */
+    function readSafeAreaInsets() {
+      if (typeof document === 'undefined' || !document.body) return { top: 0, right: 0, bottom: 0, left: 0 };
+      const probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;visibility:hidden;pointer-events:none;'
+        + 'padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+      document.body.appendChild(probe);
+      const cs = getComputedStyle(probe);
+      const inset = {
+        top: parseFloat(cs.paddingTop) || 0, right: parseFloat(cs.paddingRight) || 0,
+        bottom: parseFloat(cs.paddingBottom) || 0, left: parseFloat(cs.paddingLeft) || 0,
+      };
+      probe.remove();
+      return inset;
+    }
+
     function useFloatingPosition(anchorEl, panelRef, desiredWidth, deps) {
       const [pos, setPos] = React.useState(null);
       React.useLayoutEffect(() => {
         if (!anchorEl) return;
+        // Safe-area insets change on resize/orientation, not on scrolling. Measure
+        // them once and refresh only from the resize events; scroll callbacks reuse
+        // the cached values so they never create a probe and force a reflow.
+        let safe = readSafeAreaInsets();
         const updatePos = () => {
           const rect = anchorEl.getBoundingClientRect();
-          const vw = window.innerWidth;
-          const vh = window.innerHeight;
-          const width = Math.min(desiredWidth, vw - 24);
-          const height = panelRef.current ? panelRef.current.offsetHeight : 320;
+          // On touch devices the visual viewport (keyboard, pinch, dynamic browser bars)
+          // is smaller than the layout viewport; measure the visible area and keep the
+          // panel clear of the safe-area insets so it is never opened clipped.
+          const vv = window.visualViewport;
+          const vx = vv ? vv.offsetLeft : 0;
+          const vy = vv ? vv.offsetTop : 0;
+          const vw = vv ? vv.width : window.innerWidth;
+          const vh = vv ? vv.height : window.innerHeight;
+          const minLeft = vx + safe.left + 12;
+          const maxRight = vx + vw - safe.right - 12;
+          const minTop = vy + safe.top + 12;
+          const maxBottom = vy + vh - safe.bottom - 12;
+          const width = Math.max(0, Math.min(desiredWidth, maxRight - minLeft));
+          const maxHeight = Math.max(140, maxBottom - minTop);
+          const height = panelRef.current ? Math.min(panelRef.current.offsetHeight || 320, maxHeight) : Math.min(320, maxHeight);
           let left = rect.left + rect.width / 2 - width / 2;
-          left = Math.max(12, Math.min(vw - width - 12, left));
+          left = Math.max(minLeft, Math.min(maxRight - width, left));
           let top = rect.top - height - 10;
-          if (top < 12) top = Math.min(vh - height - 12, rect.bottom + 10);
-          setPos({ left: Math.round(left), top: Math.round(Math.max(12, top)), width: Math.round(width) });
+          if (top < minTop) {
+            const below = rect.bottom + 10;
+            top = below + height <= maxBottom ? below : Math.max(minTop, maxBottom - height);
+          }
+          top = Math.min(Math.max(top, minTop), maxBottom - height);
+          setPos({ left: Math.round(left), top: Math.round(top), width: Math.round(width), maxHeight: Math.round(maxHeight) });
+        };
+        const refreshSafeArea = () => {
+          safe = readSafeAreaInsets();
+          updatePos();
         };
         updatePos();
         let ro = null;
@@ -1808,12 +1847,16 @@ window.__ModuleLoader__.load({
           ro = new ResizeObserver(updatePos);
           ro.observe(panelRef.current);
         }
-        window.addEventListener('resize', updatePos);
+        window.addEventListener('resize', refreshSafeArea);
         window.addEventListener('scroll', updatePos, true);
+        window.visualViewport?.addEventListener('resize', refreshSafeArea);
+        window.visualViewport?.addEventListener('scroll', updatePos);
         return () => {
           if (ro) ro.disconnect();
-          window.removeEventListener('resize', updatePos);
+          window.removeEventListener('resize', refreshSafeArea);
           window.removeEventListener('scroll', updatePos, true);
+          window.visualViewport?.removeEventListener('resize', refreshSafeArea);
+          window.visualViewport?.removeEventListener('scroll', updatePos);
         };
       }, [anchorEl, panelRef, desiredWidth, ...deps]);
       return pos;
@@ -2022,6 +2065,19 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function hasPercentQuota(snapshot) {
+      return snapshot?.status === 'ok' && snapshot.kind !== 'balance'
+        && snapshot.plan?.level !== 'unlimited' && Array.isArray(snapshot.windows)
+        && snapshot.windows.some(w => Number.isFinite(w?.usedPercent) && Number.isFinite(w?.remainingPercent));
+    }
+
+    function sourceHelp(source, note, zh) {
+      // Keep only the named credential reference, never an arbitrary source string.
+      const ref = /^(dsh|env) \(([A-Za-z0-9_.-]{1,96})\)$/.exec(source || '');
+      const origin = ref ? `${zh ? '凭据来源' : 'Credential source'}: ${ref[1]} · ${ref[2]}` : '';
+      return [origin, note].filter(Boolean).join('\n');
+    }
+
     function QuotaPopover({
       anchorEl,
       panelRef,
@@ -2040,6 +2096,7 @@ window.__ModuleLoader__.load({
       onRefresh,
     }) {
       const zhFlag = isZhLocale(t);
+      const [helpOpen, setHelpOpen] = React.useState(false);
       const [cycleTab, setCycleTab] = React.useState('5h');
       const cycleDates = useDates();
       const [cycleState, setCycleState] = React.useState({ loading: false, error: '', data: null, loadedKey: '' });
@@ -2126,7 +2183,12 @@ window.__ModuleLoader__.load({
       const pl = snapshot?.plan;
       const headParts = [isTelemetry ? t('pop.telemetryTitle') : (isBalance ? t('pop.balanceTitle') : t('pop.planTitle'))];
       if (pl && (pl.productName || pl.version)) {
-        if (pl.productName) headParts.push(pl.productName);
+        if (pl.productName) {
+          const product = String(pl.productName);
+          headParts.push(pl.level === 'unlimited'
+            ? product.replace(/\s*[（(](?:无限令牌|无限额度|unlimited token)[）)]\s*$/i, '') || product
+            : product);
+        }
         if (pl.version) headParts.push(pl.version);
       } else if (snapshot?.adapterName) {
         headParts.push(snapshot.adapterName);
@@ -2142,6 +2204,8 @@ window.__ModuleLoader__.load({
         ? (snapshot?.note || t('pop.defaultNote'))
         : (snapshot?.noteEn || snapshot?.note || t('pop.defaultNote'));
 
+      const showNote = snapshot?.stale || snapshot?.status !== 'ok';
+      const help = sourceHelp(snapshot?.source, showNote ? '' : footerNote, zhFlag);
       const pinnedAdapterObj = !state.settings.autoFollowModel && state.settings.pinnedAdapterId
         ? state.adapters.find((a) => a.id === state.settings.pinnedAdapterId)
         : null;
@@ -2161,7 +2225,7 @@ window.__ModuleLoader__.load({
         : (autoRedeemRule.windowScope === 'both' ? (zhFlag ? '双窗口(优先5时)' : 'both (5h first)') : (zhFlag ? '仅5小时窗口' : '5h only'));
 
       const style = pos
-        ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, visibility: 'visible' }
+        ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, maxHeight: `${pos.maxHeight}px`, visibility: 'visible' }
         : { left: '-9999px', top: '-9999px', width: '440px', visibility: 'hidden' };
 
       return ReactDOM.createPortal(
@@ -2187,10 +2251,13 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'dqs-pop-head-right' },
               isPeekingOther ? h('span', { className: 'dqs-pop-source dqs-pop-preview-tag' }, t('pop.previewBadge')) : null,
-              snapshot?.source && snapshot.source !== 'none'
-                ? h('span', { className: 'dqs-pop-source' }, snapshot.source)
-                : null,
-              pinned
+            help ? h('button', {
+              type: 'button', className: 'dqs-pop-close dqs-info',
+              'aria-label': zhFlag ? '来源与刷新说明' : 'Source and refresh details',
+              title: help, onClick: () => setHelpOpen(v => !v),
+              'aria-expanded': helpOpen ? 'true' : 'false', 'aria-controls': 'dqs-info-panel',
+              }, quotaIcon('Info', 14)) : null,
+              anchorEl
                 ? h('button', {
                     type: 'button',
                     className: 'dqs-pop-close',
@@ -2198,13 +2265,14 @@ window.__ModuleLoader__.load({
                     title: t('pop.close'),
                     onClick: () => {
                       onClose();
-                      if (anchorEl && typeof anchorEl.focus === 'function') anchorEl.focus();
+                      if (pinned && anchorEl && typeof anchorEl.focus === 'function') anchorEl.focus();
                     },
                   }, quotaIcon('Close', 14))
                 : null,
             ),
           ),
 
+          helpOpen && help ? h('div', { id: 'dqs-info-panel', className: 'dqs-info-panel', role: 'note' }, help) : null,
           autoRedeemOn
             ? h('div', { className: 'dqs-auto-banner', role: 'status' },
                 h('span', { className: 'dqs-auto-pill' }, t('pop.autoRedeemBadge')),
@@ -2243,7 +2311,9 @@ window.__ModuleLoader__.load({
               )
             : null,
 
-          snapshot?.status === 'ok' && Array.isArray(snapshot.windows) && snapshot.windows.length > 0
+          snapshot?.status === 'ok' && snapshot.plan?.level === 'unlimited'
+            ? h('div', { className: 'dqs-pop-notice' }, zhFlag ? '令牌不限额，不代表账户余额。' : 'Unlimited key, not an account balance.')
+            : snapshot?.status === 'ok' && Array.isArray(snapshot.windows) && snapshot.windows.length > 0
             ? h('div', { className: 'dqs-pop-grid' },
                 snapshot.windows.map((w) => {
                   const label = zhFlag ? w.label : (w.labelEn || w.label);
@@ -2523,8 +2593,9 @@ window.__ModuleLoader__.load({
                 })(),
           ),
 
+          h('div', { className: 'dqs-quota-bottom' },
           h('div', { className: 'dqs-pop-controls' },
-            h('div', { className: 'dqs-seg', role: 'group', 'aria-label': t('sec.displayMode') },
+            hasPercentQuota(snapshot) && h('div', { className: 'dqs-seg', role: 'group', 'aria-label': t('sec.displayMode') },
               [
                 ['used', t('pop.modeUsed')],
                 ['remaining', t('pop.modeRemaining')],
@@ -2575,7 +2646,8 @@ window.__ModuleLoader__.load({
                   snapshot.stale ? h('span', { className: 'dqs-tier-mid' }, t('pop.stale')) : null,
                 )
               : null,
-            h('div', { className: 'dqs-pop-note' }, footerNote),
+            showNote && footerNote ? h('div', { className: 'dqs-pop-note dqs-help-text' }, footerNote) : null,
+          ),
           ),
         ),
         document.body,
@@ -2656,13 +2728,20 @@ window.__ModuleLoader__.load({
         }, 200);
       }, [clearCloseTimer, pinned]);
 
-      const handleEnter = React.useCallback(() => {
+      const handleEnter = React.useCallback((e) => {
+        // Touch taps synthesize mouse/pointer enter; only real hover opens the panel.
+        if (e && e.pointerType === 'touch') return;
         clearCloseTimer();
         setOpen(true);
         if (settings.hoverRefreshEnabled) {
           void store.fetchQuota(modelInfo.provider, modelInfo.model, effectiveAdapterId, 'hover');
         }
       }, [clearCloseTimer, settings.hoverRefreshEnabled, store, modelInfo.provider, modelInfo.model, effectiveAdapterId]);
+
+      const handleLeave = React.useCallback((e) => {
+        if (e && e.pointerType === 'touch') return;
+        scheduleHoverClose();
+      }, [scheduleHoverClose]);
 
       const handleClick = React.useCallback((e) => {
         e.preventDefault();
@@ -2698,6 +2777,9 @@ window.__ModuleLoader__.load({
         const shortName = snapshot.shortName || snapshot.adapterName || 'Quota';
         ariaSummary = `${shortName} ${formatCurrencyAmount(snapshot.balance.amount, snapshot.balance.currency)}`;
         bodyNode = h('span', { className: `dqs-tier-${tier}` }, ariaSummary);
+      } else if (snapshot.status === 'ok' && snapshot.plan?.level === 'unlimited') {
+        ariaSummary = zhFlag ? '令牌不限额' : 'Unlimited key';
+        bodyNode = h('span', { className: 'dqs-chip-muted' }, ariaSummary);
       } else if (snapshot && snapshot.status === 'ok' && Array.isArray(snapshot.windows) && snapshot.windows.length > 0) {
         const partsText = [];
         const winNodes = snapshot.windows.slice(0, 2).map((w, idx) => {
@@ -2767,8 +2849,8 @@ window.__ModuleLoader__.load({
           'aria-haspopup': 'dialog',
           'aria-label': `${t('chip.ariaPrefix')}${ariaSummary}${autoTip}`,
           title: `${ariaSummary}${chipUnsynced ? ` (${t('chip.unsynced')})` : ''}${autoTip}`,
-          onMouseEnter: handleEnter,
-          onMouseLeave: scheduleHoverClose,
+        onPointerEnter: handleEnter,
+        onPointerLeave: handleLeave,
           onClick: handleClick,
         },
           bodyNode,
@@ -3066,7 +3148,7 @@ window.__ModuleLoader__.load({
       if (!anchorEl || typeof document === 'undefined' || !document.body) return null;
 
       const style = pos
-        ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, visibility: 'visible' }
+        ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, maxHeight: `${pos.maxHeight}px`, visibility: 'visible' }
         : { left: '-9999px', top: '-9999px', width: '740px', visibility: 'hidden' };
 
       const summary = data?.summary || {};
@@ -3679,7 +3761,7 @@ window.__ModuleLoader__.load({
     /* =========================================================================
      * 4. Quick Settings Gear Popover (right above settings on bottom dock)
      * ======================================================================= */
-    function QuickGearPopover({ anchorEl, store, state, t, onClose }) {
+    function QuickGearPopover({ anchorEl, store, state, snapshot, t, onClose }) {
       const panelRef = React.useRef(null);
       const settings = state.settings;
       const items = settings.dockItems || DEFAULT_DOCK_ITEMS;
@@ -3715,7 +3797,7 @@ window.__ModuleLoader__.load({
       if (!anchorEl || typeof document === 'undefined' || !document.body) return null;
 
       const style = pos
-        ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, visibility: 'visible' }
+        ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, maxHeight: `${pos.maxHeight}px`, visibility: 'visible' }
         : { left: '-9999px', top: '-9999px', width: '290px', visibility: 'hidden' };
 
       const toggleItem = (key, checked) => {
@@ -3777,7 +3859,7 @@ window.__ModuleLoader__.load({
               h('span', null, t('sec.hideExtStats')),
             ),
           ),
-          h('div', { className: 'dqs-gear-row' },
+          hasPercentQuota(snapshot) && h('div', { className: 'dqs-gear-row' },
             h('span', { className: 'dqs-hint' }, t('sec.displayMode')),
             h('div', { className: 'dqs-seg' },
               [
@@ -4108,6 +4190,7 @@ window.__ModuleLoader__.load({
           : null,
         gear && activeModal?.kind === 'gear' && activeModal.anchor?.isConnected
           ? h(QuickGearPopover, {
+              snapshot,
               anchorEl: activeModal.anchor,
               store,
               state,
@@ -6167,7 +6250,26 @@ window.__ModuleLoader__.load({
   margin-top:9px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l2);
   color:var(--dsw-alias-label-tertiary);font-size:11.5px;line-height:1.5;
 }
-.dqs-pop-updated{margin-bottom:3px}
+.dqs-quota-bottom{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:11px;padding-top:9px;border-top:1px solid var(--dsw-alias-border-l2)}
+.dqs-quota-bottom .dqs-pop-controls,.dqs-quota-bottom .dqs-pop-footer{display:contents}
+.dqs-pop-updated{order:1;margin-left:auto;font-size:11.5px;white-space:nowrap;color:var(--dsw-alias-label-tertiary)}
+.dqs-help-text{order:2;white-space:pre-line;overflow-wrap:anywhere;flex-basis:100%;font-size:12px}
+.dqs-info{cursor:help}
+.dqs-info[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dqs-info-panel{
+  margin:0 0 10px;padding:8px 10px;border-radius:8px;
+  background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);
+  font-size:12px;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap;
+  max-height:170px;overflow-y:auto;overscroll-behavior:contain;
+}
+@media (pointer:coarse){
+  .dqs-popover{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  .dqs-pop-close{width:32px;height:32px}
+  .dqs-seg-btn{min-height:32px}
+  .dqs-pop-refresh{min-height:36px}
+}
+.dqs-pop-controls .dqs-pop-select{max-width:none;flex:1 1 130px;min-width:0}
+.dqs-pop-controls .dqs-field-button.dqs-pop-select{max-width:none}
 .dqs-pop-note{opacity:.92}
 
 /* Uncluttered, clickable Dock Statusbar */
@@ -6206,6 +6308,9 @@ window.__ModuleLoader__.load({
 .dqs-dock-gear{padding:1px 4px;font-size:12px}
 
 /* Interactive Analytics Dashboard Popover */
+.dqs-an-header{position:relative;padding-right:32px}
+.dqs-an-header .dqs-pop-close{position:absolute;top:0;right:0}
+.dqs-an-header .dqs-an-views,.dqs-an-header .dqs-seg{flex-wrap:wrap}
 .dqs-an-header{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
   gap:8px;padding-bottom:10px;border-bottom:1px solid var(--dsw-alias-border-l2);
