@@ -1212,6 +1212,21 @@ window.__ModuleLoader__.load({
       confirmedAt: 0,
     });
 
+    const DEFAULT_PRICING = Object.freeze({
+      currency: 'CNY',
+      usdToCnyRate: 7.25,
+      discountMultiplier: 1.0,
+      dailyBudget: 0,
+      monthlyBudget: 0,
+    });
+
+    const DEFAULT_ALERTS = Object.freeze({
+      enabled: true,
+      lowRemainingPct: 15,
+      lowBalanceAmount: 0,
+      resetReadyNotice: true,
+    });
+
     const DEFAULT_CLIENT_SETTINGS = Object.freeze({
       enabled: true,
       chipPlacement: 'composer',
@@ -1234,10 +1249,160 @@ window.__ModuleLoader__.load({
       zcodeCredentialsFallback: true,
       localCliAutoDiscovery: true,
       autoRedeem: DEFAULT_AUTO_REDEEM,
+      pricing: DEFAULT_PRICING,
+      alerts: DEFAULT_ALERTS,
       disabledAdapters: [],
       providerOverrides: {},
       customAdapters: [],
     });
+
+    function convertEstCost(cnyAmount, pricing) {
+      const p = pricing && typeof pricing === 'object' ? pricing : DEFAULT_PRICING;
+      const mult = Number.isFinite(Number(p.discountMultiplier)) && Number(p.discountMultiplier) > 0
+        ? Number(p.discountMultiplier)
+        : 1.0;
+      const currency = p.currency === 'USD' ? 'USD' : 'CNY';
+      const rate = Number.isFinite(Number(p.usdToCnyRate)) && Number(p.usdToCnyRate) > 0
+        ? Number(p.usdToCnyRate)
+        : 7.25;
+      const raw = Math.max(0, Number(cnyAmount) || 0) * mult;
+      const amount = currency === 'USD' ? raw / rate : raw;
+      return { amount, currency, symbol: currency === 'USD' ? '$' : '¥' };
+    }
+
+    function formatEstCost(cnyAmount, pricing, { showSmall = false } = {}) {
+      const { amount, symbol } = convertEstCost(cnyAmount, pricing);
+      if (!(amount > 0)) return `${symbol}0.00`;
+      if (showSmall && amount < 0.01) return `<${symbol}0.01`;
+      return `${symbol}${amount.toFixed(2)}`;
+    }
+
+    function evaluateQuotaAlerts(prevSnap, nextSnap, alertsCfg, zhFlag = false) {
+      const cfg = alertsCfg && typeof alertsCfg === 'object' ? alertsCfg : DEFAULT_ALERTS;
+      if (cfg.enabled === false || !nextSnap || nextSnap.status !== 'ok') {
+        return { lowAlerts: [], resetNotices: [] };
+      }
+      const lowAlerts = [];
+      const resetNotices = [];
+      const adapterName = nextSnap.shortName || nextSnap.adapterName || nextSnap.adapterId || 'Quota';
+      const lowPct = Number(cfg.lowRemainingPct) || 0;
+      const lowBal = Number(cfg.lowBalanceAmount) || 0;
+      const isUnlimited = nextSnap.plan?.level === 'unlimited';
+
+      if (!isUnlimited && lowPct > 0 && Array.isArray(nextSnap.windows)) {
+        for (const w of nextSnap.windows) {
+          if (!w || !Number.isFinite(w.remainingPercent)) continue;
+          if (w.remainingPercent <= lowPct) {
+            const wLabel = zhFlag ? (w.label || w.id || '') : (w.labelEn || w.label || w.id || '');
+            lowAlerts.push({
+              key: `low:${nextSnap.adapterId}:${w.id || wLabel}`,
+              adapterId: nextSnap.adapterId,
+              text: zhFlag
+                ? `${adapterName} ${wLabel}余量仅剩 ${Math.round(w.remainingPercent)}%（低于 ${lowPct}% 预警线）`
+                : `${adapterName} ${wLabel} remaining ${Math.round(w.remainingPercent)}% (below ${lowPct}% alert)`,
+            });
+          }
+        }
+      }
+
+      if (lowBal > 0 && nextSnap.balance && Number.isFinite(nextSnap.balance.amount)) {
+        if (nextSnap.balance.amount <= lowBal) {
+          const balStr = formatCurrencyAmount(nextSnap.balance.amount, nextSnap.balance.currency);
+          lowAlerts.push({
+            key: `lowbal:${nextSnap.adapterId}`,
+            adapterId: nextSnap.adapterId,
+            text: zhFlag
+              ? `${adapterName} 余额偏低：${balStr}（低于阈值 ${lowBal}）`
+              : `${adapterName} low balance: ${balStr} (below ${lowBal})`,
+          });
+        }
+      }
+
+      if (cfg.resetReadyNotice !== false && prevSnap && prevSnap.status === 'ok'
+        && prevSnap.adapterId === nextSnap.adapterId
+        && Array.isArray(prevSnap.windows) && Array.isArray(nextSnap.windows)) {
+        for (const w of nextSnap.windows) {
+          if (!w || !Number.isFinite(w.remainingPercent) || w.remainingPercent < 95) continue;
+          const prevW = prevSnap.windows.find((pw) => pw && (pw.id ? pw.id === w.id : pw.label === w.label));
+          if (!prevW || !Number.isFinite(prevW.remainingPercent)) continue;
+          const resetChanged = prevW.resetsAt && w.resetsAt && prevW.resetsAt !== w.resetsAt;
+          if (prevW.remainingPercent < 50 || (resetChanged && prevW.remainingPercent < 80)) {
+            const wLabel = zhFlag ? (w.label || w.id || '') : (w.labelEn || w.label || w.id || '');
+            resetNotices.push({
+              key: `reset:${nextSnap.adapterId}:${w.id || wLabel}:${w.resetsAt || nextSnap.fetchedAt}`,
+              adapterId: nextSnap.adapterId,
+              text: zhFlag
+                ? `${adapterName} ${wLabel}已重置恢复至 ${Math.round(w.remainingPercent)}%`
+                : `${adapterName} ${wLabel} reset to ${Math.round(w.remainingPercent)}%`,
+            });
+          }
+        }
+      }
+
+      return { lowAlerts, resetNotices };
+    }
+
+    function buildAnalyticsCsv(data, pricing) {
+      const esc = (v) => {
+        const s = String(v ?? '');
+        return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const cur = pricing?.currency === 'USD' ? 'USD' : 'CNY';
+      const rows = [];
+      const sum = data?.summary || {};
+      rows.push(['Section', 'Name', 'Requests', 'TotalTokens', 'CacheRead', 'CacheHitPct', `EstCost(${cur})`, `CacheSaved(${cur})`, 'AvgTps']);
+      rows.push([
+        'summary',
+        `${data?.scope || 'all'}:${data?.range || 'all'}`,
+        sum.requests || 0,
+        sum.totalTokens || 0,
+        sum.cacheRead || 0,
+        sum.cacheHitPercentExact ?? sum.cacheHitPercent ?? '',
+        convertEstCost(sum.estCostCny || 0, pricing).amount.toFixed(2),
+        convertEstCost(sum.cacheSavedCny || 0, pricing).amount.toFixed(2),
+        sum.avgTps ?? '',
+      ]);
+      for (const m of data?.modelsBreakdown || []) {
+        rows.push([
+          'model',
+          m.model,
+          m.requests || 0,
+          m.totalTokens || 0,
+          '',
+          m.cacheHitPercentExact ?? m.cacheHitPercent ?? '',
+          convertEstCost(m.estCostCny || 0, pricing).amount.toFixed(2),
+          convertEstCost(m.cacheSavedCny || 0, pricing).amount.toFixed(2),
+          m.avgTps ?? '',
+        ]);
+      }
+      for (const p of data?.projectBreakdown || []) {
+        rows.push([
+          'project',
+          p.cwd || p.label,
+          p.requests || 0,
+          p.totalTokens || 0,
+          p.cacheRead || 0,
+          p.cacheHitPercent ?? '',
+          convertEstCost(p.estCostCny || 0, pricing).amount.toFixed(2),
+          convertEstCost(p.cacheSavedCny || 0, pricing).amount.toFixed(2),
+          p.avgTps ?? '',
+        ]);
+      }
+      return '\uFEFF' + rows.map((r) => r.map(esc).join(',')).join('\r\n') + '\r\n';
+    }
+
+    function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
+      if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') return;
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
 
     const DATA_AFFECTING_KEYS = new Set([
       'autoFollowModel',
@@ -1258,7 +1423,7 @@ window.__ModuleLoader__.load({
     const dockPrefsKey='dqs.remote-display.v1';
     function displayPrefs(data){
       const result={};
-      for(const key of ['statusbarEnabled','turnRateLineEnabled','replaceNativeStats','hideExternalStatsConfig'])if(typeof data?.[key]==='boolean')result[key]=data[key];
+      for(const key of ['statusbarEnabled','turnRateLineEnabled','turnRateCompact','replaceNativeStats','hideExternalStatsConfig'])if(typeof data?.[key]==='boolean')result[key]=data[key];
       for(const [key,values] of Object.entries({speedDisplayMode:['average','latest'],quotaDisplayMode:['used','remaining','both'],chipPlacement:['hidden','both','dock','composer']}))if(values.includes(data?.[key]))result[key]=data[key];
       if(typeof data?.template==='string')result.template=data.template.slice(0,600);
       if(data?.dockItems)result.dockItems=Object.fromEntries(Object.keys(DEFAULT_DOCK_ITEMS).filter(k=>typeof data.dockItems[k]==='boolean').map(k=>[k,data.dockItems[k]]));
@@ -1284,6 +1449,8 @@ window.__ModuleLoader__.load({
         ...s,
         dockItems: { ...DEFAULT_DOCK_ITEMS, ...(s.dockItems && typeof s.dockItems === 'object' ? s.dockItems : {}) },
         autoRedeem: { ...DEFAULT_AUTO_REDEEM, ...(s.autoRedeem && typeof s.autoRedeem === 'object' ? s.autoRedeem : {}) },
+        pricing: { ...DEFAULT_PRICING, ...(s.pricing && typeof s.pricing === 'object' ? s.pricing : {}) },
+        alerts: { ...DEFAULT_ALERTS, ...(s.alerts && typeof s.alerts === 'object' ? s.alerts : {}) },
       };
     }
 
@@ -1780,14 +1947,26 @@ window.__ModuleLoader__.load({
               activeProvider: provider,
               activeModel: model,
             };
-            this.setState((prev) => ({
-              ...prev,
-              settingsLoaded: true,
-              settings: res.settings ? this.acceptSettings(res.settings, revision) : prev.settings,
-              defaultModel: res.defaultModel || prev.defaultModel,
-              snapshots: { ...prev.snapshots, [key]: nextSnap },
-              loading: { ...prev.loading, [key]: false },
-            }));
+            this.setState((prev) => {
+              const nextSettings = res.settings ? this.acceptSettings(res.settings, revision) : prev.settings;
+              const prevSnap = prev.snapshots[key];
+              const { resetNotices } = evaluateQuotaAlerts(prevSnap, nextSnap, nextSettings.alerts, isZhFallback());
+              let alertNotices = Array.isArray(prev.alertNotices) ? prev.alertNotices : [];
+              if (resetNotices.length > 0) {
+                const seen = new Set(alertNotices.map((n) => n.key));
+                const added = resetNotices.filter((n) => !seen.has(n.key));
+                if (added.length > 0) alertNotices = [...added, ...alertNotices].slice(0, 4);
+              }
+              return {
+                ...prev,
+                settingsLoaded: true,
+                settings: nextSettings,
+                defaultModel: res.defaultModel || prev.defaultModel,
+                snapshots: { ...prev.snapshots, [key]: nextSnap },
+                alertNotices,
+                loading: { ...prev.loading, [key]: false },
+              };
+            });
             return nextSnap;
           })
           .catch((err) => {
@@ -1820,6 +1999,17 @@ window.__ModuleLoader__.load({
 
         this.inflight.set(key, task);
         return task;
+      }
+
+      dismissAlertNotice(noticeKey) {
+        this.setState((prev) => ({
+          ...prev,
+          alertNotices: (prev.alertNotices || []).filter((n) => n.key !== noticeKey),
+        }));
+      }
+
+      async fetchOverview(fresh = false) {
+        return apiRequest(`/overview?fresh=${fresh ? '1' : '0'}`, { timeoutMs: 25_000 });
       }
     }
 
@@ -2389,6 +2579,30 @@ window.__ModuleLoader__.load({
               )
             : null,
 
+          (() => {
+            const { lowAlerts } = evaluateQuotaAlerts(null, snapshot, state.settings.alerts, zhFlag);
+            const resetNotices = (state.alertNotices || []).filter((n) => !snapshot?.adapterId || n.adapterId === snapshot.adapterId);
+            if (lowAlerts.length === 0 && resetNotices.length === 0) return null;
+            return h(Fragment, null,
+              lowAlerts.map((a) =>
+                h('div', { key: a.key, className: 'dqs-alert-banner', role: 'alert' },
+                  quotaCaption('WarningTriangle', a.text),
+                ),
+              ),
+              resetNotices.map((n) =>
+                h('div', { key: n.key, className: 'dqs-reset-banner', role: 'status' },
+                  h('span', null, quotaCaption('Check', n.text)),
+                  h('button', {
+                    type: 'button',
+                    className: 'dqs-mini-btn',
+                    'aria-label': t('pop.close'),
+                    onClick: () => store.dismissAlertNotice(n.key),
+                  }, quotaIcon('Close', 12)),
+                ),
+              ),
+            );
+          })(),
+
           !snapshot
             ? h('div', { className: 'dqs-pop-notice' },
                 loading ? t('chip.loading') : t('chip.noData'),
@@ -2670,7 +2884,7 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dqs-cycle-metric' },
                       h('span', { className: 'dqs-cycle-mlbl' }, zhFlag ? '调用/估价' : 'Reqs/Est.'),
                       h('span', { className: 'dqs-cycle-mval' },
-                        `${cs.requests}${cs.estCostCny > 0 ? ` · ¥${Number(cs.estCostCny).toFixed(2)}` : ''}`,
+                        `${cs.requests}${cs.estCostCny > 0 ? ` · ${formatEstCost(cs.estCostCny, state.settings.pricing, { showSmall: true })}` : ''}`,
                       ),
                     ),
                   );
@@ -2923,16 +3137,19 @@ window.__ModuleLoader__.load({
         bodyNode = h('span', { className: 'dqs-chip-muted' }, ariaSummary);
       }
 
+      const chipLowAlert = evaluateQuotaAlerts(null, snapshot, settings.alerts, zhFlag).lowAlerts[0] || null;
+      const chipAlertTip = chipLowAlert ? ` · ${chipLowAlert.text}` : '';
+
       return h(Fragment, null,
         h('button', {
           ref: chipRef,
           type: 'button',
-          className: `dqs-chip dqs-chip-${placement}${autoRedeemChipOn ? ' dqs-chip-has-auto' : ''}`,
+          className: `dqs-chip dqs-chip-${placement}${autoRedeemChipOn ? ' dqs-chip-has-auto' : ''}${chipLowAlert ? ' dqs-chip-alert' : ''}`,
           'data-loading': loading ? 'true' : 'false',
           'aria-expanded': open ? 'true' : 'false',
           'aria-haspopup': 'dialog',
-          'aria-label': `${t('chip.ariaPrefix')}${ariaSummary}${autoTip}`,
-          title: `${ariaSummary}${chipUnsynced ? ` (${t('chip.unsynced')})` : ''}${autoTip}`,
+          'aria-label': `${t('chip.ariaPrefix')}${ariaSummary}${autoTip}${chipAlertTip}`,
+          title: `${ariaSummary}${chipUnsynced ? ` (${t('chip.unsynced')})` : ''}${autoTip}${chipAlertTip}`,
         onPointerEnter: handleEnter,
         onPointerLeave: handleLeave,
           onClick: handleClick,
@@ -3126,6 +3343,10 @@ window.__ModuleLoader__.load({
     function AnalyticsPopover({ anchorEl, initialView, initialScope, initialRange, sessionId, cwd, store, t, onClose }) {
       const panelRef = React.useRef(null);
       const zhFlag = isZhLocale(t);
+      const storeState = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+      const pricing = storeState.settings?.pricing || DEFAULT_PRICING;
+      const dockKey = `${sessionId || ''}|${cwd || ''}`;
+      const dockSummary = storeState.dockSummaryByKey?.[dockKey] || Object.values(storeState.dockSummaryByKey || {})[0] || null;
 
       const [view, setView] = React.useState(initialView || 'speed');
       const [scope, setScope] = React.useState(initialScope || 'all');
@@ -3140,6 +3361,24 @@ window.__ModuleLoader__.load({
       const [loading, setLoading] = React.useState(true);
       const [error, setError] = React.useState('');
       const [reloadNonce, setReloadNonce] = React.useState(0);
+      const [overviewState, setOverviewState] = React.useState({ loading: false, error: '', items: [], loaded: false });
+
+      const loadOverview = React.useCallback((fresh = false) => {
+        setOverviewState((prev) => ({ ...prev, loading: true, error: '' }));
+        void store.fetchOverview(fresh)
+          .then((res) => {
+            setOverviewState({ loading: false, error: '', items: Array.isArray(res?.items) ? res.items : [], loaded: true });
+          })
+          .catch((err) => {
+            setOverviewState((prev) => ({ ...prev, loading: false, error: err?.message || 'Failed to load', loaded: true }));
+          });
+      }, [store]);
+
+      React.useEffect(() => {
+        if (view === 'overview' && !overviewState.loaded && !overviewState.loading) {
+          loadOverview(false);
+        }
+      }, [view, overviewState.loaded, overviewState.loading, loadOverview]);
 
       React.useEffect(() => {
         setView(initialView || 'speed');
@@ -3434,7 +3673,7 @@ window.__ModuleLoader__.load({
           tabIndex: -1,
           className: 'dqs-analytics-pop',
           role: 'dialog',
-          'aria-label': t(view === 'speed' ? 'an.tabSpeed' : view === 'tokens' ? 'an.tabTokens' : 'an.tabTools'),
+          'aria-label': view === 'overview' ? (zhFlag ? '全供应商总览' : 'All providers') : t(view === 'speed' ? 'an.tabSpeed' : view === 'tokens' ? 'an.tabTokens' : 'an.tabTools'),
           style,
         },
           // Top header bar: View tabs + Scope + Time Range + Close
@@ -3444,6 +3683,7 @@ window.__ModuleLoader__.load({
                 ['speed', 'Gauge', t('an.tabSpeed')],
                 ['tokens', 'Data', t('an.tabTokens')],
                 ['tools', 'Wrench', t('an.tabTools')],
+                ['overview', 'FolderOpen', zhFlag ? '全供应商' : 'Providers'],
               ].map(([id, icon, lbl]) =>
                 h('button', {
                   key: id,
@@ -3456,7 +3696,7 @@ window.__ModuleLoader__.load({
                 }, quotaCaption(icon, lbl)),
               ),
             ),
-            h('div', { className: 'dqs-an-filters' },
+            view !== 'overview' ? h('div', { className: 'dqs-an-filters' },
               h('span', { className: 'dqs-an-flabel' }, t('an.scopeLabel')),
               h('div', { className: 'dqs-seg' },
                 [
@@ -3510,13 +3750,29 @@ window.__ModuleLoader__.load({
                   if (anchorEl && typeof anchorEl.focus === 'function') anchorEl.focus();
                 },
               }, quotaIcon('Close', 14)),
+            ) : h('div', { className: 'dqs-an-filters' },
+              h('button', {
+                type: 'button',
+                className: 'dqs-mini-btn',
+                disabled: overviewState.loading,
+                onClick: () => loadOverview(true),
+              }, overviewState.loading ? t('pop.refreshing') : quotaCaption('Refresh', zhFlag ? '刷新全部' : 'Refresh all')),
+              h('button', {
+                type: 'button',
+                className: 'dqs-pop-close',
+                'aria-label': t('pop.close'),
+                onClick: () => {
+                  onClose();
+                  if (anchorEl && typeof anchorEl.focus === 'function') anchorEl.focus();
+                },
+              }, quotaIcon('Close', 14)),
             ),
           ),
 
-          range === 'custom' && h(DateRow, { dates, t }),
+          view !== 'overview' && range === 'custom' && h(DateRow, { dates, t }),
 
           // Model Filter Pills Row (for Speed & Token views)
-          view !== 'tools' && availableModels.length > 0
+          view !== 'tools' && view !== 'overview' && availableModels.length > 0
             ? h('div', { className: 'dqs-an-modelbar' },
                 h('span', { className: 'dqs-an-flabel' }, t('an.modelFilter')),
                 h('div', { className: 'dqs-an-pills' },
@@ -3729,7 +3985,58 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'dqs-pop-val dqs-strong' }, formatTokens(summary.outputTokens || 0, zhFlag)),
                         h('div', { className: 'dqs-pop-label' }, t('dock.ttftPrefix')),
                         h('div', { className: 'dqs-pop-val' }, summary.avgTtftMs != null ? formatDuration(summary.avgTtftMs) : '—'),
+                        summary.estCostCny > 0 ? h(Fragment, null,
+                          h('div', { className: 'dqs-pop-label' }, zhFlag ? '预估费用' : 'Est. cost'),
+                          h('div', { className: 'dqs-pop-val dqs-strong' }, formatEstCost(summary.estCostCny, pricing, { showSmall: true })),
+                        ) : null,
+                        summary.cacheSavedCny > 0 ? h(Fragment, null,
+                          h('div', { className: 'dqs-pop-label' }, zhFlag ? '缓存节省' : 'Cache saved'),
+                          h('div', { className: 'dqs-pop-val dqs-tier-low dqs-strong' }, formatEstCost(summary.cacheSavedCny, pricing, { showSmall: true })),
+                        ) : null,
                       ),
+                      // Local daily / monthly budget progress bars
+                      (pricing.dailyBudget > 0 || pricing.monthlyBudget > 0) ? h('div', { className: 'dqs-budget-box' },
+                        pricing.dailyBudget > 0 ? (() => {
+                          const spent = convertEstCost(dockSummary?.today?.estCostCny || 0, pricing);
+                          const pct = Math.min(100, Math.round((spent.amount / pricing.dailyBudget) * 100));
+                          const bTier = pct >= 90 ? 'high' : (pct >= 70 ? 'mid' : 'low');
+                          return h('div', { className: 'dqs-budget-row' },
+                            h('div', { className: 'dqs-budget-head' },
+                              h('span', null, zhFlag ? '今日预算' : 'Daily budget'),
+                              h('span', { className: `dqs-tier-${bTier}` }, `${spent.symbol}${spent.amount.toFixed(2)} / ${spent.symbol}${pricing.dailyBudget} (${pct}%)`),
+                            ),
+                            h('div', { className: 'dqs-bar-track' },
+                              h('div', { className: `dqs-bar-fill dqs-bg-${bTier}`, style: { width: `${Math.max(2, pct)}%` } }),
+                            ),
+                          );
+                        })() : null,
+                        pricing.monthlyBudget > 0 ? (() => {
+                          const spent = convertEstCost(dockSummary?.month?.estCostCny || 0, pricing);
+                          const pct = Math.min(100, Math.round((spent.amount / pricing.monthlyBudget) * 100));
+                          const bTier = pct >= 90 ? 'high' : (pct >= 70 ? 'mid' : 'low');
+                          return h('div', { className: 'dqs-budget-row' },
+                            h('div', { className: 'dqs-budget-head' },
+                              h('span', null, zhFlag ? '本月预算' : 'Monthly budget'),
+                              h('span', { className: `dqs-tier-${bTier}` }, `${spent.symbol}${spent.amount.toFixed(2)} / ${spent.symbol}${pricing.monthlyBudget} (${pct}%)`),
+                            ),
+                            h('div', { className: 'dqs-bar-track' },
+                              h('div', { className: `dqs-bar-fill dqs-bg-${bTier}`, style: { width: `${Math.max(2, pct)}%` } }),
+                            ),
+                          );
+                        })() : null,
+                      ) : null,
+                      data ? h('div', { className: 'dqs-export-row' },
+                        h('button', {
+                          type: 'button',
+                          className: 'dqs-mini-btn',
+                          onClick: () => downloadTextFile(`dsh-usage-${data.range || 'all'}.csv`, buildAnalyticsCsv(data, pricing), 'text/csv;charset=utf-8'),
+                        }, zhFlag ? '导出 CSV' : 'Export CSV'),
+                        h('button', {
+                          type: 'button',
+                          className: 'dqs-mini-btn',
+                          onClick: () => downloadTextFile(`dsh-usage-${data.range || 'all'}.json`, JSON.stringify(data, null, 2), 'application/json;charset=utf-8'),
+                        }, zhFlag ? '导出 JSON' : 'Export JSON'),
+                      ) : null,
                     ),
                     h('div', { className: 'dqs-an-right' },
                       h('div', { className: 'dqs-an-right-head' },
@@ -3786,8 +4093,78 @@ window.__ModuleLoader__.load({
                           })(),
                         )
                         : null,
+                      (data?.projectBreakdown || []).length > 0
+                        ? h('div', { className: 'dqs-proj-section' },
+                            h('div', { className: 'dqs-an-right-head', style: { marginTop: '10px' } },
+                              h('span', { className: 'dqs-an-rtitle' }, zhFlag ? '按项目目录（cwd）消耗排行' : 'Usage by project (cwd)'),
+                            ),
+                            h('div', { className: 'dqs-an-table dqs-an-table-4' },
+                              h('div', { className: 'dqs-an-tr4 dqs-an-th' },
+                                h('span', null, zhFlag ? '项目' : 'Project'),
+                                h('span', { className: 'dqs-num' }, t('an.colTokens')),
+                                h('span', { className: 'dqs-num' }, zhFlag ? '估价' : 'Est.'),
+                                h('span', { className: 'dqs-num' }, t('an.colCache')),
+                              ),
+                              data.projectBreakdown.slice(0, 8).map((p) =>
+                                h('div', { key: p.cwd, className: 'dqs-an-tr4', title: `${p.cwd} · ${p.sessions} ${zhFlag ? '会话' : 'sessions'} · ${p.requests} ${zhFlag ? '请求' : 'reqs'}` },
+                                  h('span', { className: 'dqs-trunc' }, p.label),
+                                  h('span', { className: 'dqs-num dqs-strong' }, formatTokens(p.totalTokens, zhFlag)),
+                                  h('span', { className: 'dqs-num' }, p.estCostCny > 0 ? formatEstCost(p.estCostCny, pricing, { showSmall: true }) : '—'),
+                                  h('span', { className: `dqs-num dqs-cache-${cacheHitTier(p.cacheHitPercent)}` }, p.cacheHitPercent != null ? `${p.cacheHitPercent}%` : '—'),
+                                ),
+                              ),
+                            ),
+                          )
+                        : null,
                     ),
                   )
+                : view === 'overview'
+                  /* ---------- ALL CONFIGURED PROVIDERS OVERVIEW ---------- */
+                  ? h('div', { className: 'dqs-overview-wrap' },
+                      overviewState.error
+                        ? h('div', { className: 'dqs-empty dqs-tier-high' }, overviewState.error)
+                        : overviewState.loading && overviewState.items.length === 0
+                          ? h('div', { className: 'dqs-empty' }, t('chip.loading'))
+                          : overviewState.items.length === 0
+                            ? h('div', { className: 'dqs-empty' }, zhFlag ? '暂无已配置凭据的供应商' : 'No configured providers yet')
+                            : h('div', { className: 'dqs-overview-grid' },
+                                overviewState.items.map((item) => {
+                                  const isBal = item.kind === 'balance' && item.balance;
+                                  const isUnlim = item.plan?.level === 'unlimited';
+                                  const wins = Array.isArray(item.windows) ? item.windows.slice(0, 2) : [];
+                                  const lowItemAlert = evaluateQuotaAlerts(null, item, storeState.settings?.alerts, zhFlag).lowAlerts[0];
+                                  return h('div', { key: item.adapterId, className: `dqs-overview-card${lowItemAlert ? ' dqs-overview-alert' : ''}` },
+                                    h('div', { className: 'dqs-overview-head' },
+                                      h('strong', { className: 'dqs-trunc' }, item.shortName || item.adapterName || item.adapterId),
+                                      item.peak?.active ? h('span', { className: 'dqs-peak-pill' }, t('pop.peakActive')) : null,
+                                    ),
+                                    item.status !== 'ok'
+                                      ? h('div', { className: 'dqs-muted dqs-trunc' }, zhFlag ? (item.statusMessage || item.status) : (item.statusMessageEn || item.statusMessage || item.status))
+                                      : isUnlim
+                                        ? h('div', { className: 'dqs-muted' }, zhFlag ? '令牌不限额' : 'Unlimited key')
+                                        : isBal
+                                          ? h('div', { className: 'dqs-strong' }, formatCurrencyAmount(item.balance.amount, item.balance.currency))
+                                          : wins.length > 0
+                                            ? wins.map((w) => {
+                                                const rem = Number.isFinite(w.remainingPercent) ? Math.round(w.remainingPercent) : null;
+                                                const wTier = rem != null ? (rem <= 15 ? 'high' : (rem <= 40 ? 'mid' : 'low')) : 'neutral';
+                                                const resetStr = w.resetsAt ? formatResetCountdown(w.resetsAt, zhFlag) : '';
+                                                return h('div', { key: w.id || w.label, className: 'dqs-overview-win' },
+                                                  h('div', { className: 'dqs-overview-wrow' },
+                                                    h('span', { className: 'dqs-muted' }, zhFlag ? w.label : (w.labelEn || w.label)),
+                                                    h('span', { className: `dqs-tier-${wTier} dqs-strong` }, rem != null ? `${zhFlag ? '余' : 'Left'} ${rem}%` : '—'),
+                                                  ),
+                                                  rem != null ? h('div', { className: 'dqs-bar-track' },
+                                                    h('div', { className: `dqs-bar-fill dqs-bg-${wTier}`, style: { width: `${Math.max(2, Math.min(100, rem))}%` } }),
+                                                  ) : null,
+                                                  resetStr ? h('div', { className: 'dqs-overview-reset' }, resetStr) : null,
+                                                );
+                                              })
+                                            : h('div', { className: 'dqs-muted' }, formatPlanHeadline(item)),
+                                  );
+                                }),
+                              ),
+                    )
                 /* ---------- TOOL CALLS & LATENCY DASHBOARD ---------- */
                 : h('div', { className: 'dqs-an-split' },
                     h('div', { className: 'dqs-an-left' },
@@ -4382,7 +4759,7 @@ window.__ModuleLoader__.load({
       const cumTokens = turnTotalTokens || 0;
 
       const metrics = { turn, modelName, avgTps, ttftMs, outTok, decodeMs, segments,
-        peakTps, sessAvgTps, cumTokens, estCost, endTs, zhFlag };
+        peakTps, sessAvgTps, cumTokens, estCost, endTs, pricing: settings.pricing, zhFlag };
       const footer = legacyTurnRate(metrics);
       return settings.turnRateCompact === true
         ? compactTurnRate({ ...metrics, sessionId, footer, hostTurn })
@@ -4390,7 +4767,7 @@ window.__ModuleLoader__.load({
     }
 
     function legacyTurnRate({ turn, modelName, avgTps, ttftMs, outTok, decodeMs, segments,
-      peakTps, sessAvgTps, cumTokens, estCost, endTs, zhFlag }) {
+      peakTps, sessAvgTps, cumTokens, estCost, endTs, pricing, zhFlag }) {
       const parts = [];
       if (modelName || avgTps != null) {
         parts.push(
@@ -4416,7 +4793,8 @@ window.__ModuleLoader__.load({
         parts.push(zhFlag ? `累计 ${formatTokens(cumTokens, true)} token` : `Total ${formatTokens(cumTokens, false)} tok`);
       }
       if (typeof estCost === 'number' && Number.isFinite(estCost) && estCost > 0) {
-        parts.push(zhFlag ? `预估费用 ¥${estCost.toFixed(2)}` : `Est. ¥${estCost.toFixed(2)}`);
+        const formatted = formatEstCost(estCost, pricing);
+        parts.push(zhFlag ? `预估费用 ${formatted}` : `Est. ${formatted}`);
       }
 
       return h('div', { className: 'dqs-turn-rate', 'data-dsh-turn-rate': String(turn) },
@@ -4428,9 +4806,9 @@ window.__ModuleLoader__.load({
     }
 
     function compactTurnRate({ turn, sessionId, footer, modelName, avgTps, ttftMs, outTok, decodeMs,
-      segments, peakTps, sessAvgTps, cumTokens, estCost, endTs, hostTurn, zhFlag }) {
+      segments, peakTps, sessAvgTps, cumTokens, estCost, endTs, hostTurn, pricing, zhFlag }) {
       const cost = Number.isFinite(estCost) && estCost > 0
-        ? `${zhFlag ? '预估' : 'Est.'} ${estCost < 0.01 ? '<¥0.01' : `¥${estCost.toFixed(2)}`}` : '';
+        ? `${zhFlag ? '预估' : 'Est.'} ${formatEstCost(estCost, pricing, { showSmall: true })}` : '';
       const speed = value => Number.isFinite(value) ? `${formatTps(value)} tok/s` : '';
       const rows = [
         [zhFlag ? '模型' : 'Model', modelName],
@@ -5312,6 +5690,127 @@ window.__ModuleLoader__.load({
                           onChange: (e) => { void savePatch({ turnRateCompact: e.currentTarget.checked }); },
                         }),
                         h('span', { className: 'dqs-switch', 'aria-hidden': 'true' }),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row dqs-row-block' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, zhFlag ? '费用估算与本地预算' : 'Cost estimation & local budgets'),
+                        h('span', { className: 'dqs-hint' }, zhFlag ? '支持切换展示币种、中转站折扣倍率（如 0.3 表示 3 折），以及本地日/月消费预算进度条（0 表示不限）。' : 'Display currency, relay price multiplier (e.g. 0.3), and optional local daily/monthly budget bars (0 = off).'),
+                      ),
+                      h('div', { className: 'dqs-form-grid' },
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '显示币种' : 'Currency'),
+                          h(MenuField, {
+                            className: 'dqs-select',
+                            'aria-label': zhFlag ? '显示币种' : 'Currency',
+                            value: settings.pricing?.currency || 'CNY',
+                            disabled: busy,
+                            onChange: (e) => { void savePatch({ pricing: { ...settings.pricing, currency: e.currentTarget.value } }); },
+                          },
+                            h('option', { value: 'CNY' }, 'CNY (¥)'),
+                            h('option', { value: 'USD' }, 'USD ($)'),
+                          ),
+                        ),
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? 'USD → CNY 汇率' : 'USD to CNY rate'),
+                          h('input', {
+                            type: 'number', step: '0.05', min: '0.1', max: '100', className: 'dqs-input',
+                            defaultValue: String(settings.pricing?.usdToCnyRate ?? 7.25),
+                            disabled: busy,
+                            onBlur: (e) => {
+                              const v = Number(e.currentTarget.value);
+                              if (Number.isFinite(v) && v > 0) void savePatch({ pricing: { ...settings.pricing, usdToCnyRate: v } });
+                            },
+                          }),
+                        ),
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '价格折扣倍率' : 'Discount multiplier'),
+                          h('input', {
+                            type: 'number', step: '0.05', min: '0.01', max: '10', className: 'dqs-input',
+                            defaultValue: String(settings.pricing?.discountMultiplier ?? 1),
+                            disabled: busy,
+                            onBlur: (e) => {
+                              const v = Number(e.currentTarget.value);
+                              if (Number.isFinite(v) && v > 0) void savePatch({ pricing: { ...settings.pricing, discountMultiplier: v } });
+                            },
+                          }),
+                        ),
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '每日预算上限 (0=关闭)' : 'Daily budget (0=off)'),
+                          h('input', {
+                            type: 'number', step: '1', min: '0', className: 'dqs-input',
+                            defaultValue: String(settings.pricing?.dailyBudget ?? 0),
+                            disabled: busy,
+                            onBlur: (e) => {
+                              const v = Math.max(0, Number(e.currentTarget.value) || 0);
+                              void savePatch({ pricing: { ...settings.pricing, dailyBudget: v } });
+                            },
+                          }),
+                        ),
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '每月预算上限 (0=关闭)' : 'Monthly budget (0=off)'),
+                          h('input', {
+                            type: 'number', step: '10', min: '0', className: 'dqs-input',
+                            defaultValue: String(settings.pricing?.monthlyBudget ?? 0),
+                            disabled: busy,
+                            onBlur: (e) => {
+                              const v = Math.max(0, Number(e.currentTarget.value) || 0);
+                              void savePatch({ pricing: { ...settings.pricing, monthlyBudget: v } });
+                            },
+                          }),
+                        ),
+                      ),
+                    ),
+
+                    h('div', { className: 'dqs-row dqs-row-block' },
+                      h('div', { className: 'dqs-copy' },
+                        h('span', { className: 'dqs-label' }, zhFlag ? '低余量预警与窗口重置提示' : 'Low-quota alerts & reset recovery notices'),
+                        h('span', { className: 'dqs-hint' }, zhFlag ? '余量或余额低于阈值时高亮胶囊并提示；滚动窗口刷新恢复后给出轻提示。' : 'Highlight chip when remaining quota or balance drops below threshold, and notify when a window resets.'),
+                      ),
+                      h('div', { className: 'dqs-form-grid' },
+                        h('label', { className: 'dqs-gear-item' },
+                          h('input', {
+                            type: 'checkbox',
+                            checked: settings.alerts?.enabled !== false,
+                            disabled: busy,
+                            onChange: (e) => { void savePatch({ alerts: { ...settings.alerts, enabled: e.currentTarget.checked } }); },
+                          }),
+                          h('span', null, zhFlag ? '启用预警提醒' : 'Enable alerts'),
+                        ),
+                        h('label', { className: 'dqs-gear-item' },
+                          h('input', {
+                            type: 'checkbox',
+                            checked: settings.alerts?.resetReadyNotice !== false,
+                            disabled: busy || settings.alerts?.enabled === false,
+                            onChange: (e) => { void savePatch({ alerts: { ...settings.alerts, resetReadyNotice: e.currentTarget.checked } }); },
+                          }),
+                          h('span', null, zhFlag ? '窗口重置恢复提示' : 'Window reset notice'),
+                        ),
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '低余量预警百分比 (0=关闭)' : 'Low remaining % (0=off)'),
+                          h('input', {
+                            type: 'number', step: '5', min: '0', max: '99', className: 'dqs-input',
+                            defaultValue: String(settings.alerts?.lowRemainingPct ?? 15),
+                            disabled: busy || settings.alerts?.enabled === false,
+                            onBlur: (e) => {
+                              const v = Math.min(99, Math.max(0, Math.round(Number(e.currentTarget.value) || 0)));
+                              void savePatch({ alerts: { ...settings.alerts, lowRemainingPct: v } });
+                            },
+                          }),
+                        ),
+                        h('div', { className: 'dqs-field' },
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '低余额预警阈值 (0=关闭)' : 'Low balance threshold (0=off)'),
+                          h('input', {
+                            type: 'number', step: '1', min: '0', className: 'dqs-input',
+                            defaultValue: String(settings.alerts?.lowBalanceAmount ?? 0),
+                            disabled: busy || settings.alerts?.enabled === false,
+                            onBlur: (e) => {
+                              const v = Math.max(0, Number(e.currentTarget.value) || 0);
+                              void savePatch({ alerts: { ...settings.alerts, lowBalanceAmount: v } });
+                            },
+                          }),
+                        ),
                       ),
                     ),
 
@@ -6361,6 +6860,22 @@ window.__ModuleLoader__.load({
   font-variant-numeric:tabular-nums;outline:none;
 }
 .dqs-popover{padding:14px 16px 12px}
+.dqs-chip-alert{border-color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-error)) !important;box-shadow:0 0 0 1px var(--dsw-alias-state-error-primary,var(--dsw-alias-label-error))}
+.dqs-alert-banner,.dqs-reset-banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:8px;font-size:12px;margin-bottom:8px}
+.dqs-alert-banner{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 12%,transparent);color:var(--dsw-alias-state-error-primary)}
+.dqs-reset-banner{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 12%,transparent);color:var(--dsw-alias-state-success-primary)}
+.dqs-budget-box{display:flex;flex-direction:column;gap:8px;margin-top:10px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l2)}
+.dqs-budget-row{display:flex;flex-direction:column;gap:4px}
+.dqs-budget-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;gap:6px}
+.dqs-export-row{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}
+.dqs-overview-wrap{padding:6px 0}
+.dqs-overview-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.dqs-overview-card{border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-3,transparent)}
+.dqs-overview-alert{border-color:var(--dsw-alias-state-error-primary)}
+.dqs-overview-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12.5px}
+.dqs-overview-win{display:flex;flex-direction:column;gap:3px}
+.dqs-overview-wrow{display:flex;align-items:center;justify-content:space-between;font-size:11.5px}
+.dqs-overview-reset{font-size:10.5px;color:var(--dsw-alias-label-tertiary)}
 .dqs-turn-seat:empty{display:none}
 .dqs-turn-chip{background:transparent;border:0;color:inherit;cursor:pointer;font:inherit;font-size:12px;white-space:nowrap;padding:3px 5px;border-radius:6px}
 .dqs-turn-chip:hover,.dqs-turn-chip[aria-expanded=true]{background:var(--dsw-alias-bg-layer-2)}

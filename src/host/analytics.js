@@ -221,6 +221,7 @@ export function parseSessionEventsText(chunks, fallbackMeta = {}) {
           decodeMs,
           tps: tps !== null && Number.isFinite(tps) && tps < 2000 ? round1(tps) : null,
           estCostCny: est.costCny,
+          cacheSavedCny: est.cacheSavedCny,
           isFallbackPrice: est.isFallback,
         });
         continue;
@@ -455,6 +456,7 @@ export class SessionAnalyticsService {
     const sessions = this._allSessions();
     const now = this.now();
     const todayKey = localDayKey(now);
+    const monthKey = localMonthKey(now);
     const targetCwd = this._resolveTargetCwd(sessions, sessionId, cwd);
 
     const agg = () => ({
@@ -462,6 +464,8 @@ export class SessionAnalyticsService {
       billedInput: 0,
       cacheRead: 0,
       outputTokens: 0,
+      estCostCny: 0,
+      cacheSavedCny: 0,
       steps: 0,
       turns: new Set(),
       sessions: new Set(),
@@ -479,6 +483,7 @@ export class SessionAnalyticsService {
 
     const curSess = agg();
     const today = agg();
+    const month = agg();
     const project = agg();
     const all = agg();
 
@@ -487,6 +492,8 @@ export class SessionAnalyticsService {
       bucket.billedInput += st.billedInput;
       bucket.cacheRead += st.cacheRead;
       bucket.outputTokens += st.output;
+      bucket.estCostCny += st.estCostCny || 0;
+      bucket.cacheSavedCny += st.cacheSavedCny || 0;
       bucket.steps += 1;
       if (st.turn > 0) bucket.turns.add(`${st.sessionId}:${st.turn}`);
       if (st.sessionId) bucket.sessions.add(st.sessionId);
@@ -517,12 +524,14 @@ export class SessionAnalyticsService {
       for (const st of s.steps) {
         addStep(all, st);
         if (st.day === todayKey) addStep(today, st);
+        if (st.day && st.day.startsWith(monthKey)) addStep(month, st);
         if (isProj) addStep(project, st);
         if (isCur) addStep(curSess, st);
       }
       for (const tl of s.tools) {
         addTool(all, tl);
         if (tl.day === todayKey) addTool(today, tl);
+        if (tl.day && tl.day.startsWith(monthKey)) addTool(month, tl);
         if (isProj) addTool(project, tl);
         if (isCur) addTool(curSess, tl);
       }
@@ -534,6 +543,8 @@ export class SessionAnalyticsService {
       cacheRead: b.cacheRead,
       cacheHitPercent: b.billedInput > 0 ? Math.round((b.cacheRead / b.billedInput) * 100) : null,
       outputTokens: b.outputTokens,
+      estCostCny: Math.round((b.estCostCny || 0) * 100) / 100,
+      cacheSavedCny: Math.round((b.cacheSavedCny || 0) * 100) / 100,
       steps: b.steps,
       turns: b.turns.size,
       sessions: b.sessions.size,
@@ -626,6 +637,7 @@ export class SessionAnalyticsService {
       cwd: targetCwd,
       session: finalize(curSess),
       today: finalize(today),
+      month: finalize(month),
       project: finalize(project),
       all: finalize(all),
       sessionTurns,
@@ -730,12 +742,14 @@ export class SessionAnalyticsService {
     let totalCacheWrite = 0;
     let totalOutput = 0;
     let totalEstCostCny = 0;
+    let totalCacheSavedCny = 0;
     let hasFallbackPrice = false;
     const turnSet = new Set();
     const sessionSet = new Set();
 
     const byModel = new Map();
     const byDay = new Map();
+    const byProject = new Map();
 
     for (const st of filteredSteps) {
       totalTokens += st.total;
@@ -745,6 +759,7 @@ export class SessionAnalyticsService {
       totalOutput += st.output;
       totalLlmMs += st.llmMs;
       totalEstCostCny += st.estCostCny || 0;
+      totalCacheSavedCny += st.cacheSavedCny || 0;
       if (st.isFallbackPrice) hasFallbackPrice = true;
       if (st.turn > 0) turnSet.add(`${st.sessionId}:${st.turn}`);
       if (st.sessionId) sessionSet.add(st.sessionId);
@@ -756,6 +771,41 @@ export class SessionAnalyticsService {
       if (st.ttftMs !== null) {
         totalTtftMs += st.ttftMs;
         totalTtftSteps += 1;
+      }
+
+      // Per-project (cwd) aggregation
+      const projKey = normalizeCwd(st.cwd) || '(unknown)';
+      let proj = byProject.get(projKey);
+      if (!proj) {
+        const rawCwd = String(st.cwd || '').trim();
+        const parts = rawCwd.replace(/[/\\]+$/, '').split(/[/\\]/).filter(Boolean);
+        proj = {
+          cwd: rawCwd || '(unknown)',
+          label: parts.length ? parts[parts.length - 1] : '(unknown)',
+          sessions: new Set(),
+          requests: 0,
+          totalTokens: 0,
+          billedInput: 0,
+          cacheRead: 0,
+          outputTokens: 0,
+          decodeMs: 0,
+          decodeTokens: 0,
+          estCostCny: 0,
+          cacheSavedCny: 0,
+        };
+        byProject.set(projKey, proj);
+      }
+      if (st.sessionId) proj.sessions.add(st.sessionId);
+      proj.requests += 1;
+      proj.totalTokens += st.total;
+      proj.billedInput += st.billedInput;
+      proj.cacheRead += st.cacheRead;
+      proj.outputTokens += st.output;
+      proj.estCostCny += st.estCostCny || 0;
+      proj.cacheSavedCny += st.cacheSavedCny || 0;
+      if (st.tps !== null && st.decodeMs > 0 && st.output > 0) {
+        proj.decodeMs += st.decodeMs;
+        proj.decodeTokens += st.output;
       }
 
       // Per-model aggregation
@@ -772,6 +822,7 @@ export class SessionAnalyticsService {
           cacheRead: 0,
           outputTokens: 0,
           estCostCny: 0,
+          cacheSavedCny: 0,
         };
         byModel.set(st.model, m);
       }
@@ -781,6 +832,7 @@ export class SessionAnalyticsService {
       m.cacheRead += st.cacheRead;
       m.outputTokens += st.output;
       m.estCostCny += st.estCostCny || 0;
+      m.cacheSavedCny += st.cacheSavedCny || 0;
       if (st.tps !== null && st.decodeMs > 0 && st.output > 0) {
         m.decodeMs += st.decodeMs;
         m.decodeTokens += st.output;
@@ -833,6 +885,26 @@ export class SessionAnalyticsService {
         cacheHitPercent: m.billedInput > 0 ? Math.round((m.cacheRead / m.billedInput) * 100) : null,
         cacheHitPercentExact: m.billedInput > 0 ? Math.round((m.cacheRead / m.billedInput) * 10000) / 100 : null,
         estCostCny: Math.round((m.estCostCny || 0) * 100) / 100,
+        cacheSavedCny: Math.round((m.cacheSavedCny || 0) * 100) / 100,
+      }));
+
+    const projectBreakdown = [...byProject.values()]
+      .sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests)
+      .slice(0, 20)
+      .map((p) => ({
+        cwd: p.cwd,
+        label: p.label,
+        sessions: p.sessions.size,
+        requests: p.requests,
+        totalTokens: p.totalTokens,
+        billedInput: p.billedInput,
+        cacheRead: p.cacheRead,
+        outputTokens: p.outputTokens,
+        sharePercent: totalTokens > 0 ? round1((p.totalTokens / totalTokens) * 100) : 0,
+        cacheHitPercent: p.billedInput > 0 ? Math.round((p.cacheRead / p.billedInput) * 100) : null,
+        avgTps: p.decodeMs > 0 ? round1(p.decodeTokens / (p.decodeMs / 1000)) : null,
+        estCostCny: Math.round((p.estCostCny || 0) * 100) / 100,
+        cacheSavedCny: Math.round((p.cacheSavedCny || 0) * 100) / 100,
       }));
 
     // Calendar days for activeMonth (also aggregate scoped steps in activeMonth if range != month!)
@@ -1040,6 +1112,7 @@ export class SessionAnalyticsService {
         cacheHitPercent: totalBilledInput > 0 ? Math.round((totalCacheRead / totalBilledInput) * 100) : null,
         cacheHitPercentExact: totalBilledInput > 0 ? Math.round((totalCacheRead / totalBilledInput) * 10000) / 100 : null,
         estCostCny: Math.round(totalEstCostCny * 100) / 100,
+        cacheSavedCny: Math.round(totalCacheSavedCny * 100) / 100,
         hasFallbackPrice,
         turns: turnSet.size,
         requests: totalReqs,
@@ -1050,6 +1123,7 @@ export class SessionAnalyticsService {
         toolMs: totalToolMs,
       },
       modelsBreakdown,
+      projectBreakdown,
       calendarDays,
       dailySeries,
       recentTurns,

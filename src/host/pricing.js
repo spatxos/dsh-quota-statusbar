@@ -63,19 +63,35 @@ export function lookupModelPricing(modelId) {
 }
 
 /**
+ * Estimate how much Prompt Cache saved in CNY compared to uncached input tokens.
+ * @returns {number}
+ */
+export function estimateCacheSavingsCny({ model = '', cacheRead = 0 } = {}) {
+  const tokens = Math.max(0, Number(cacheRead) || 0);
+  if (tokens <= 0) return 0;
+  const rate = lookupModelPricing(model);
+  const diff = Math.max(0, rate.input - rate.cacheRead);
+  const saved = (tokens * diff) / 1_000_000;
+  return Math.round(saved * 1000) / 1000;
+}
+
+/**
  * Estimate cost in CNY for one step or aggregated turn.
- * @returns {{ costCny: number, isFallback: boolean }}
+ * @returns {{ costCny: number, cacheSavedCny: number, isFallback: boolean }}
  */
 export function estimateUsageCostCny({ model = '', uncachedInput = 0, cacheRead = 0, cacheWrite = 0, output = 0 } = {}) {
   const rate = lookupModelPricing(model);
+  const cRead = Math.max(0, Number(cacheRead) || 0);
   const cny = (
     (Math.max(0, Number(uncachedInput) || 0) * rate.input)
-    + (Math.max(0, Number(cacheRead) || 0) * rate.cacheRead)
+    + (cRead * rate.cacheRead)
     + (Math.max(0, Number(cacheWrite) || 0) * rate.cacheWrite)
     + (Math.max(0, Number(output) || 0) * rate.output)
   ) / 1_000_000;
+  const savedCny = (cRead * Math.max(0, rate.input - rate.cacheRead)) / 1_000_000;
   return {
     costCny: Math.round(cny * 1000) / 1000,
+    cacheSavedCny: Math.round(savedCny * 1000) / 1000,
     isFallback: rate.isFallback,
   };
 }

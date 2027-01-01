@@ -83,6 +83,27 @@ export const DEFAULT_SETTINGS = Object.freeze({
     adapterIds: Object.freeze([]),
     confirmedAt: 0,
   }),
+  /**
+   * Local cost estimation & budget display preferences:
+   * currency ('CNY' | 'USD'), USD->CNY exchange rate, discount multiplier (e.g. 0.3 for relay discounts),
+   * and optional daily / monthly budget caps in the selected currency (0 = disabled).
+   */
+  pricing: Object.freeze({
+    currency: 'CNY',
+    usdToCnyRate: 7.25,
+    discountMultiplier: 1.0,
+    dailyBudget: 0,
+    monthlyBudget: 0,
+  }),
+  /**
+   * Quota low-remaining / low-balance warning & window-reset recovery notices.
+   */
+  alerts: Object.freeze({
+    enabled: true,
+    lowRemainingPct: 15,
+    lowBalanceAmount: 0,
+    resetReadyNotice: true,
+  }),
   /** Disabled adapter ids */
   disabledAdapters: [],
   /**
@@ -104,6 +125,7 @@ const VALID_CUSTOM_KINDS = new Set(['plan', 'balance']);
 const VALID_CUSTOM_PROTOCOLS = new Set(['auto', 'newapi', 'sub2api', 'cpa', 'json']);
 const VALID_METHODS = new Set(['GET', 'POST']);
 const VALID_AUTO_SCOPES = new Set(['fiveHour', 'weekly', 'both']);
+const VALID_CURRENCIES = new Set(['CNY', 'USD']);
 /** Keys an adapter's `extra` settings may carry (sent to the UI so it validates the same list). */
 export const ALLOWED_EXTRA_KEYS = new Set(['accountId', 'projectId', 'teamId', 'orgId', 'userId', 'displayName', 'githubUser']);
 const FORBIDDEN_AUTH_HEADERS = new Set(['host', 'cookie', 'content-length', 'transfer-encoding', 'connection', 'origin', 'referer']);
@@ -366,6 +388,31 @@ export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
   const proxyUrl = rawProxy && isSafeHttpUrl(rawProxy) ? rawProxy.slice(0, 200) : '';
   const proxyBypass = parseProxyBypass(src.proxyBypass ?? b.proxyBypass).join(',').slice(0, 600);
 
+  const rawPricing = src.pricing && typeof src.pricing === 'object' ? src.pricing : {};
+  const basePricing = b.pricing && typeof b.pricing === 'object' ? b.pricing : DEFAULT_SETTINGS.pricing;
+  const rawRate = Number(rawPricing.usdToCnyRate ?? basePricing.usdToCnyRate);
+  const rawMult = Number(rawPricing.discountMultiplier ?? basePricing.discountMultiplier);
+  const rawDaily = Number(rawPricing.dailyBudget ?? basePricing.dailyBudget);
+  const rawMonthly = Number(rawPricing.monthlyBudget ?? basePricing.monthlyBudget);
+  const pricing = {
+    currency: VALID_CURRENCIES.has(rawPricing.currency) ? rawPricing.currency : (VALID_CURRENCIES.has(basePricing.currency) ? basePricing.currency : 'CNY'),
+    usdToCnyRate: Number.isFinite(rawRate) && rawRate > 0 ? Math.round(Math.min(100, Math.max(0.1, rawRate)) * 100) / 100 : 7.25,
+    discountMultiplier: Number.isFinite(rawMult) && rawMult > 0 ? Math.round(Math.min(10, Math.max(0.01, rawMult)) * 1000) / 1000 : 1.0,
+    dailyBudget: Number.isFinite(rawDaily) && rawDaily > 0 ? Math.round(Math.min(1_000_000, rawDaily) * 100) / 100 : 0,
+    monthlyBudget: Number.isFinite(rawMonthly) && rawMonthly > 0 ? Math.round(Math.min(10_000_000, rawMonthly) * 100) / 100 : 0,
+  };
+
+  const rawAlerts = src.alerts && typeof src.alerts === 'object' ? src.alerts : {};
+  const baseAlerts = b.alerts && typeof b.alerts === 'object' ? b.alerts : DEFAULT_SETTINGS.alerts;
+  const rawLowPct = Number(rawAlerts.lowRemainingPct ?? baseAlerts.lowRemainingPct);
+  const rawLowBal = Number(rawAlerts.lowBalanceAmount ?? baseAlerts.lowBalanceAmount);
+  const alerts = {
+    enabled: typeof rawAlerts.enabled === 'boolean' ? rawAlerts.enabled : Boolean(baseAlerts.enabled),
+    lowRemainingPct: Number.isFinite(rawLowPct) ? Math.round(Math.min(99, Math.max(0, rawLowPct))) : 15,
+    lowBalanceAmount: Number.isFinite(rawLowBal) && rawLowBal > 0 ? Math.round(Math.min(1_000_000, rawLowBal) * 100) / 100 : 0,
+    resetReadyNotice: typeof rawAlerts.resetReadyNotice === 'boolean' ? rawAlerts.resetReadyNotice : Boolean(baseAlerts.resetReadyNotice),
+  };
+
   return {
     enabled: typeof src.enabled === 'boolean' ? src.enabled : Boolean(b.enabled),
     chipPlacement: VALID_PLACEMENTS.has(src.chipPlacement) ? src.chipPlacement : b.chipPlacement,
@@ -388,6 +435,8 @@ export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
     zcodeCredentialsFallback: typeof src.zcodeCredentialsFallback === 'boolean' ? src.zcodeCredentialsFallback : Boolean(b.zcodeCredentialsFallback),
     localCliAutoDiscovery: typeof src.localCliAutoDiscovery === 'boolean' ? src.localCliAutoDiscovery : Boolean(b.localCliAutoDiscovery),
     autoRedeem: normalizeAutoRedeem(src.autoRedeem, b.autoRedeem),
+    pricing,
+    alerts,
     disabledAdapters,
     providerOverrides: sanitizeProviderOverrides(src.providerOverrides ?? b.providerOverrides),
     customAdapters,

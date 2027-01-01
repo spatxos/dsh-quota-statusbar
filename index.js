@@ -112,6 +112,8 @@ const AGENT_WRITABLE_SETTINGS_KEYS = new Set([
   'pinnedAdapterId',
   'refreshIntervalSec',
   'hoverRefreshEnabled',
+  'pricing',
+  'alerts',
   'disabledAdapters',
 ]);
 
@@ -676,6 +678,32 @@ export function apply(ctx, config = {}) {
     async getAnalytics(opts = {}) {
       return analytics.getAnalytics(opts);
     },
+    async getOverview({ fresh = false } = {}) {
+      const listed = await registry.listAdapters();
+      const configured = (listed.adapters || [])
+        .filter((a) => a && a.enabled && a.hasCredential)
+        .slice(0, 12);
+      const reason = fresh ? 'manual' : 'poll';
+      const settled = await Promise.allSettled(
+        configured.map((a) => registry.getQuota({ adapterId: a.id, reason })),
+      );
+      const items = settled.map((res, idx) => {
+        const meta = configured[idx];
+        if (res.status === 'fulfilled' && res.value?.snapshot) {
+          return res.value.snapshot;
+        }
+        return {
+          adapterId: meta.id,
+          adapterName: meta.name || meta.id,
+          shortName: meta.shortName || meta.name || meta.id,
+          status: 'network_error',
+          statusMessage: res.status === 'rejected' ? (res.reason?.message || 'Failed to load') : 'Unavailable',
+          windows: [],
+          fetchedAt: Date.now(),
+        };
+      });
+      return { items, totalConfigured: configured.length, fetchedAt: Date.now() };
+    },
     async setCredential({ ref, value, remove = false }) {
       if (typeof ref !== 'string' || !CRED_REF_RE.test(ref.trim())) {
         throw Object.assign(new Error('Invalid credential ref name (expected UPPER_SNAKE_CASE, 3-96 chars)'), { statusCode: 400 });
@@ -853,6 +881,13 @@ export function apply(ctx, config = {}) {
 
           if (method === 'GET' && subPath === '/adapters') {
             const data = await service.listAdapters();
+            sendJson(res, 200, { ok: true, ...data });
+            return;
+          }
+
+          if (method === 'GET' && subPath === '/overview') {
+            const fresh = parsed.searchParams.get('fresh') === '1';
+            const data = await service.getOverview({ fresh });
             sendJson(res, 200, { ok: true, ...data });
             return;
           }
