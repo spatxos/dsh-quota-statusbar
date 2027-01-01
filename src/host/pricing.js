@@ -62,17 +62,22 @@ export function lookupModelPricing(modelId) {
   return FALLBACK_RATE;
 }
 
+function safePositiveTokens(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 /**
  * Estimate how much Prompt Cache saved in CNY compared to uncached input tokens.
  * @returns {number}
  */
 export function estimateCacheSavingsCny({ model = '', cacheRead = 0 } = {}) {
-  const tokens = Math.max(0, Number(cacheRead) || 0);
+  const tokens = safePositiveTokens(cacheRead);
   if (tokens <= 0) return 0;
   const rate = lookupModelPricing(model);
   const diff = Math.max(0, rate.input - rate.cacheRead);
   const saved = (tokens * diff) / 1_000_000;
-  return Math.round(saved * 1000) / 1000;
+  return Number.isFinite(saved) ? Math.round(saved * 1000) / 1000 : 0;
 }
 
 /**
@@ -81,17 +86,17 @@ export function estimateCacheSavingsCny({ model = '', cacheRead = 0 } = {}) {
  */
 export function estimateUsageCostCny({ model = '', uncachedInput = 0, cacheRead = 0, cacheWrite = 0, output = 0 } = {}) {
   const rate = lookupModelPricing(model);
-  const cRead = Math.max(0, Number(cacheRead) || 0);
+  const cRead = safePositiveTokens(cacheRead);
   const cny = (
-    (Math.max(0, Number(uncachedInput) || 0) * rate.input)
+    (safePositiveTokens(uncachedInput) * rate.input)
     + (cRead * rate.cacheRead)
-    + (Math.max(0, Number(cacheWrite) || 0) * rate.cacheWrite)
-    + (Math.max(0, Number(output) || 0) * rate.output)
+    + (safePositiveTokens(cacheWrite) * rate.cacheWrite)
+    + (safePositiveTokens(output) * rate.output)
   ) / 1_000_000;
   const savedCny = (cRead * Math.max(0, rate.input - rate.cacheRead)) / 1_000_000;
   return {
-    costCny: Math.round(cny * 1000) / 1000,
-    cacheSavedCny: Math.round(savedCny * 1000) / 1000,
+    costCny: Number.isFinite(cny) ? Math.round(cny * 1000) / 1000 : 0,
+    cacheSavedCny: Number.isFinite(savedCny) ? Math.round(savedCny * 1000) / 1000 : 0,
     isFallback: rate.isFallback,
   };
 }

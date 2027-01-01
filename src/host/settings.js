@@ -396,7 +396,7 @@ export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
   const rawMonthly = Number(rawPricing.monthlyBudget ?? basePricing.monthlyBudget);
   const pricing = {
     currency: VALID_CURRENCIES.has(rawPricing.currency) ? rawPricing.currency : (VALID_CURRENCIES.has(basePricing.currency) ? basePricing.currency : 'CNY'),
-    usdToCnyRate: Number.isFinite(rawRate) && rawRate > 0 ? Math.round(Math.min(100, Math.max(0.1, rawRate)) * 100) / 100 : 7.25,
+    usdToCnyRate: Number.isFinite(rawRate) && rawRate > 0 ? Math.round(Math.min(100, Math.max(0.1, rawRate)) * 10000) / 10000 : 7.25,
     discountMultiplier: Number.isFinite(rawMult) && rawMult > 0 ? Math.round(Math.min(10, Math.max(0.01, rawMult)) * 1000) / 1000 : 1.0,
     dailyBudget: Number.isFinite(rawDaily) && rawDaily > 0 ? Math.round(Math.min(1_000_000, rawDaily) * 100) / 100 : 0,
     monthlyBudget: Number.isFinite(rawMonthly) && rawMonthly > 0 ? Math.round(Math.min(10_000_000, rawMonthly) * 100) / 100 : 0,
@@ -488,7 +488,15 @@ export class SettingsStore {
   }
 
   async update(patch) {
-    const safePatch = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {};
+    const safePatch = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : {};
+    // Deep-merge known nested objects against current settings so partial patches
+    // (e.g. `{ pricing: { currency: 'USD' } }`) preserve other custom fields.
+    for (const key of ['dockItems', 'autoRedeem', 'pricing', 'alerts']) {
+      if (safePatch[key] && typeof safePatch[key] === 'object' && !Array.isArray(safePatch[key])) {
+        const curNested = this.current[key] && typeof this.current[key] === 'object' ? this.current[key] : {};
+        safePatch[key] = { ...curNested, ...safePatch[key] };
+      }
+    }
     const merged = normalizeSettings({ ...this.current, ...safePatch }, this.baseConfig);
     await this.persist(merged);
     this.current = merged;

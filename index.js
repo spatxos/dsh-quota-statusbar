@@ -20,6 +20,7 @@ import { SessionAnalyticsService } from './src/host/analytics.js';
 import { IssueReporter, ISSUE_REPORT_DIR_NAME } from './src/host/issue-report.js';
 import { AutoRedeemHistoryStore, AUTO_REDEEM_HISTORY_FILE } from './src/host/auto-redeem.js';
 import { createLiveSpeedTracker, STALL_MS as LIVE_SPEED_STALL_MS } from './src/host/live-speed.js';
+import { FxRateService } from './src/host/fx-rate.js';
 
 export const name = PLUGIN_ID;
 
@@ -305,6 +306,7 @@ export function apply(ctx, config = {}) {
   });
 
   const zcodeReader = new ZCodeCredentialReader({ env: process.env });
+  const fxRateService = new FxRateService();
 
   const getDefaultModel = () => {
     try {
@@ -678,11 +680,14 @@ export function apply(ctx, config = {}) {
     async getAnalytics(opts = {}) {
       return analytics.getAnalytics(opts);
     },
+    async getFxRate({ fresh = false } = {}) {
+      return fxRateService.getUsdCny({ fresh });
+    },
     async getOverview({ fresh = false } = {}) {
       const listed = await registry.listAdapters();
-      const configured = (listed.adapters || [])
-        .filter((a) => a && a.enabled && a.hasCredential)
-        .slice(0, 12);
+      const allConfigured = (listed.adapters || [])
+        .filter((a) => a && a.enabled && a.hasCredential);
+      const configured = allConfigured.slice(0, 12);
       const reason = fresh ? 'manual' : 'poll';
       const settled = await Promise.allSettled(
         configured.map((a) => registry.getQuota({ adapterId: a.id, reason })),
@@ -702,7 +707,12 @@ export function apply(ctx, config = {}) {
           fetchedAt: Date.now(),
         };
       });
-      return { items, totalConfigured: configured.length, fetchedAt: Date.now() };
+      return {
+        items,
+        totalConfigured: allConfigured.length,
+        truncated: allConfigured.length > configured.length,
+        fetchedAt: Date.now(),
+      };
     },
     async setCredential({ ref, value, remove = false }) {
       if (typeof ref !== 'string' || !CRED_REF_RE.test(ref.trim())) {
@@ -889,6 +899,17 @@ export function apply(ctx, config = {}) {
             const fresh = parsed.searchParams.get('fresh') === '1';
             const data = await service.getOverview({ fresh });
             sendJson(res, 200, { ok: true, ...data });
+            return;
+          }
+
+          if (method === 'GET' && subPath === '/fx-rate') {
+            const fresh = parsed.searchParams.get('fresh') === '1';
+            try {
+              const data = await service.getFxRate({ fresh });
+              sendJson(res, 200, { ok: true, ...data });
+            } catch (err) {
+              sendJson(res, Number(err?.statusCode) || 502, { ok: false, error: err?.message || 'Failed to fetch FX rate' });
+            }
             return;
           }
 

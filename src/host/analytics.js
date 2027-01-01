@@ -32,12 +32,13 @@ export function localDayKey(ms) {
 
 function parseDateRange(range) {
   if (typeof range !== 'string' || !range.startsWith('dates:')) return null;
+  const bad = () => Object.assign(new Error('Invalid date range'), { statusCode: 400 });
   const match = /^dates:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/.exec(range);
-  if (!match || match[1] > match[2]) throw new Error('Invalid date range');
+  if (!match || match[1] > match[2]) throw bad();
   const parseDay = (key) => {
     const [year, month, day] = key.split('-').map(Number);
     const date = new Date(year, month - 1, day);
-    if (localDayKey(date.getTime()) !== key) throw new Error('Invalid date range');
+    if (localDayKey(date.getTime()) !== key) throw bad();
     return date;
   };
   const start = parseDay(match[1]);
@@ -269,7 +270,14 @@ export function parseSessionEventsText(chunks, fallbackMeta = {}) {
 
 function normalizeCwd(p) {
   if (!p || typeof p !== 'string') return '';
-  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const trimmed = p.trim();
+  if (!trimmed) return '';
+  const isWin = /^[A-Za-z]:/.test(trimmed) || trimmed.includes('\\');
+  const unified = trimmed.replace(/\\/g, '/');
+  if (unified === '/') return '/';
+  const stripped = unified.replace(/\/+$/, '');
+  if (!stripped) return '/';
+  return isWin ? stripped.toLowerCase() : stripped;
 }
 
 export class SessionAnalyticsService {
@@ -668,8 +676,9 @@ export class SessionAnalyticsService {
 
     const startOfToday = new Date(now);
     startOfToday.setHours(0, 0, 0, 0);
-    const startOf7d = startOfToday.getTime() - 6 * 86_400_000;
-    const startOf30d = startOfToday.getTime() - 29 * 86_400_000;
+    // Use local calendar arithmetic rather than fixed 24h multiples so DST transitions stay accurate.
+    const startOf7d = new Date(startOfToday.getFullYear(), startOfToday.getMonth(), startOfToday.getDate() - 6).getTime();
+    const startOf30d = new Date(startOfToday.getFullYear(), startOfToday.getMonth(), startOfToday.getDate() - 29).getTime();
     const explicitSince = Number(sinceMs);
     const hasExplicitSince = Number.isFinite(explicitSince) && explicitSince > 0;
     const [mYear, mMon] = activeMonth.split('-').map(Number);
@@ -781,7 +790,7 @@ export class SessionAnalyticsService {
         const parts = rawCwd.replace(/[/\\]+$/, '').split(/[/\\]/).filter(Boolean);
         proj = {
           cwd: rawCwd || '(unknown)',
-          label: parts.length ? parts[parts.length - 1] : '(unknown)',
+          label: rawCwd === '/' ? '/' : (parts.length ? parts[parts.length - 1] : '(unknown)'),
           sessions: new Set(),
           requests: 0,
           totalTokens: 0,

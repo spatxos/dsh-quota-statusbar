@@ -1277,11 +1277,16 @@ window.__ModuleLoader__.load({
       return `${symbol}${amount.toFixed(2)}`;
     }
 
-    function evaluateQuotaAlerts(prevSnap, nextSnap, alertsCfg, zhFlag = false) {
+    function evaluateQuotaAlerts(prevSnap, nextSnap, alertsCfg, zhFlag = false, pricingCfg = DEFAULT_PRICING) {
       const cfg = alertsCfg && typeof alertsCfg === 'object' ? alertsCfg : DEFAULT_ALERTS;
       if (cfg.enabled === false || !nextSnap || nextSnap.status !== 'ok') {
         return { lowAlerts: [], resetNotices: [] };
       }
+      const pCfg = pricingCfg && typeof pricingCfg === 'object' ? pricingCfg : DEFAULT_PRICING;
+      const targetCur = pCfg.currency === 'USD' ? 'USD' : 'CNY';
+      const fxRate = Number.isFinite(Number(pCfg.usdToCnyRate)) && Number(pCfg.usdToCnyRate) > 0
+        ? Number(pCfg.usdToCnyRate)
+        : 7.25;
       const lowAlerts = [];
       const resetNotices = [];
       const adapterName = nextSnap.shortName || nextSnap.adapterName || nextSnap.adapterId || 'Quota';
@@ -1306,14 +1311,25 @@ window.__ModuleLoader__.load({
       }
 
       if (lowBal > 0 && nextSnap.balance && Number.isFinite(nextSnap.balance.amount)) {
-        if (nextSnap.balance.amount <= lowBal) {
+        const balCur = String(nextSnap.balance.currency || '').toUpperCase();
+        // Convert balance into the user's configured display currency before comparing.
+        let comparable = null;
+        if (!balCur || balCur === targetCur) {
+          comparable = nextSnap.balance.amount;
+        } else if (balCur === 'USD' && targetCur === 'CNY') {
+          comparable = nextSnap.balance.amount * fxRate;
+        } else if ((balCur === 'CNY' || balCur === 'RMB') && targetCur === 'USD') {
+          comparable = nextSnap.balance.amount / fxRate;
+        }
+        if (comparable !== null && comparable <= lowBal) {
           const balStr = formatCurrencyAmount(nextSnap.balance.amount, nextSnap.balance.currency);
+          const threshStr = `${targetCur === 'USD' ? '$' : '¥'}${lowBal}`;
           lowAlerts.push({
             key: `lowbal:${nextSnap.adapterId}`,
             adapterId: nextSnap.adapterId,
             text: zhFlag
-              ? `${adapterName} 余额偏低：${balStr}（低于阈值 ${lowBal}）`
-              : `${adapterName} low balance: ${balStr} (below ${lowBal})`,
+              ? `${adapterName} 余额偏低：${balStr}（低于阈值 ${threshStr}）`
+              : `${adapterName} low balance: ${balStr} (below ${threshStr})`,
           });
         }
       }
@@ -1344,7 +1360,11 @@ window.__ModuleLoader__.load({
 
     function buildAnalyticsCsv(data, pricing) {
       const esc = (v) => {
-        const s = String(v ?? '');
+        let s = String(v ?? '');
+        // Neutralize spreadsheet formula injection (=, +, -, @, leading tab/CR) on text cells.
+        if (typeof v === 'string' && /^[\t\r]*[=+\-@]/.test(s)) {
+          s = `'${s}`;
+        }
         return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
       };
       const cur = pricing?.currency === 'USD' ? 'USD' : 'CNY';
@@ -1693,7 +1713,9 @@ window.__ModuleLoader__.load({
       dockSaving=false;
       localDisplay=loadDisplayPrefs();
       rememberDisplay(patch){
-        this.localDisplay={...this.localDisplay,...patch,dockItems:{...this.localDisplay.dockItems,...patch.dockItems}};
+        // Re-read storage before writing so concurrent tabs do not clobber each other's changes.
+        const latest=loadDisplayPrefs();
+        this.localDisplay={...latest,...this.localDisplay,...patch,dockItems:{...latest.dockItems,...this.localDisplay.dockItems,...patch.dockItems}};
         let temporary=false;
         try{window.localStorage.setItem(dockPrefsKey,JSON.stringify(this.localDisplay))}catch{temporary=true}
         const current=this.state.settings;
@@ -1950,7 +1972,7 @@ window.__ModuleLoader__.load({
             this.setState((prev) => {
               const nextSettings = res.settings ? this.acceptSettings(res.settings, revision) : prev.settings;
               const prevSnap = prev.snapshots[key];
-              const { resetNotices } = evaluateQuotaAlerts(prevSnap, nextSnap, nextSettings.alerts, isZhFallback());
+              const { resetNotices } = evaluateQuotaAlerts(prevSnap, nextSnap, nextSettings.alerts, isZhFallback(), nextSettings.pricing);
               let alertNotices = Array.isArray(prev.alertNotices) ? prev.alertNotices : [];
               if (resetNotices.length > 0) {
                 const seen = new Set(alertNotices.map((n) => n.key));
@@ -2010,6 +2032,10 @@ window.__ModuleLoader__.load({
 
       async fetchOverview(fresh = false) {
         return apiRequest(`/overview?fresh=${fresh ? '1' : '0'}`, { timeoutMs: 25_000 });
+      }
+
+      async fetchFxRate(fresh = false) {
+        return apiRequest(`/fx-rate?fresh=${fresh ? '1' : '0'}`, { timeoutMs: 20_000 });
       }
     }
 
@@ -2580,8 +2606,11 @@ window.__ModuleLoader__.load({
             : null,
 
           (() => {
-            const { lowAlerts } = evaluateQuotaAlerts(null, snapshot, state.settings.alerts, zhFlag);
-            const resetNotices = (state.alertNotices || []).filter((n) => !snapshot?.adapterId || n.adapterId === snapshot.adapterId);
+            const alertsCfg = state.settings.alerts;
+            const { lowAlerts } = evaluateQuotaAlerts(null, snapshot, alertsCfg, zhFlag, state.settings.pricing);
+            const resetNotices = alertsCfg?.enabled !== false && alertsCfg?.resetReadyNotice !== false
+              ? (state.alertNotices || []).filter((n) => !snapshot?.adapterId || n.adapterId === snapshot.adapterId)
+              : [];
             if (lowAlerts.length === 0 && resetNotices.length === 0) return null;
             return h(Fragment, null,
               lowAlerts.map((a) =>
@@ -3137,7 +3166,7 @@ window.__ModuleLoader__.load({
         bodyNode = h('span', { className: 'dqs-chip-muted' }, ariaSummary);
       }
 
-      const chipLowAlert = evaluateQuotaAlerts(null, snapshot, settings.alerts, zhFlag).lowAlerts[0] || null;
+      const chipLowAlert = evaluateQuotaAlerts(null, snapshot, settings.alerts, zhFlag, settings.pricing).lowAlerts[0] || null;
       const chipAlertTip = chipLowAlert ? ` · ${chipLowAlert.text}` : '';
 
       return h(Fragment, null,
@@ -3361,13 +3390,20 @@ window.__ModuleLoader__.load({
       const [loading, setLoading] = React.useState(true);
       const [error, setError] = React.useState('');
       const [reloadNonce, setReloadNonce] = React.useState(0);
-      const [overviewState, setOverviewState] = React.useState({ loading: false, error: '', items: [], loaded: false });
+      const [overviewState, setOverviewState] = React.useState({ loading: false, error: '', items: [], totalConfigured: 0, truncated: false, loaded: false });
 
       const loadOverview = React.useCallback((fresh = false) => {
         setOverviewState((prev) => ({ ...prev, loading: true, error: '' }));
         void store.fetchOverview(fresh)
           .then((res) => {
-            setOverviewState({ loading: false, error: '', items: Array.isArray(res?.items) ? res.items : [], loaded: true });
+            setOverviewState({
+              loading: false,
+              error: '',
+              items: Array.isArray(res?.items) ? res.items : [],
+              totalConfigured: Number(res?.totalConfigured) || (Array.isArray(res?.items) ? res.items.length : 0),
+              truncated: Boolean(res?.truncated),
+              loaded: true,
+            });
           })
           .catch((err) => {
             setOverviewState((prev) => ({ ...prev, loading: false, error: err?.message || 'Failed to load', loaded: true }));
@@ -3616,7 +3652,7 @@ window.__ModuleLoader__.load({
           : formatDateTime(it.endTs);
         const durSec = it.decodeMs > 0 ? `${(it.decodeMs / 1000).toFixed(1)}${zhFlag ? '秒' : 's'}` : '—';
         const priceStr = it.estCostCny != null
-          ? `¥${Number(it.estCostCny).toFixed(2)}${it.isFallbackPrice ? (zhFlag ? ' · 含兜底估价' : ' · est.') : ''}`
+          ? `${formatEstCost(it.estCostCny, pricing, { showSmall: true })}${it.isFallbackPrice ? (zhFlag ? ' · 含兜底估价' : ' · est.') : ''}`
           : '—';
 
         return ReactDOM.createPortal(
@@ -4127,16 +4163,27 @@ window.__ModuleLoader__.load({
                           ? h('div', { className: 'dqs-empty' }, t('chip.loading'))
                           : overviewState.items.length === 0
                             ? h('div', { className: 'dqs-empty' }, zhFlag ? '暂无已配置凭据的供应商' : 'No configured providers yet')
-                            : h('div', { className: 'dqs-overview-grid' },
+                            : h(Fragment, null,
+                              overviewState.truncated
+                                ? h('div', { className: 'dqs-hint', style: { marginBottom: '8px' } },
+                                    zhFlag
+                                      ? `已显示前 ${overviewState.items.length} / ${overviewState.totalConfigured} 个已配置供应商`
+                                      : `Showing first ${overviewState.items.length} of ${overviewState.totalConfigured} configured providers`,
+                                  )
+                                : null,
+                              h('div', { className: 'dqs-overview-grid' },
                                 overviewState.items.map((item) => {
                                   const isBal = item.kind === 'balance' && item.balance;
                                   const isUnlim = item.plan?.level === 'unlimited';
                                   const wins = Array.isArray(item.windows) ? item.windows.slice(0, 2) : [];
-                                  const lowItemAlert = evaluateQuotaAlerts(null, item, storeState.settings?.alerts, zhFlag).lowAlerts[0];
+                                  const lowItemAlert = evaluateQuotaAlerts(null, item, storeState.settings?.alerts, zhFlag, pricing).lowAlerts[0];
                                   return h('div', { key: item.adapterId, className: `dqs-overview-card${lowItemAlert ? ' dqs-overview-alert' : ''}` },
                                     h('div', { className: 'dqs-overview-head' },
                                       h('strong', { className: 'dqs-trunc' }, item.shortName || item.adapterName || item.adapterId),
-                                      item.peak?.active ? h('span', { className: 'dqs-peak-pill' }, t('pop.peakActive')) : null,
+                                      h('span', { className: 'dqs-inline' },
+                                        item.stale ? h('span', { className: 'dqs-tier-mid dqs-overview-reset' }, t('pop.stale')) : null,
+                                        item.peak?.active ? h('span', { className: 'dqs-peak-pill' }, t('pop.peakActive')) : null,
+                                      ),
                                     ),
                                     item.status !== 'ok'
                                       ? h('div', { className: 'dqs-muted dqs-trunc' }, zhFlag ? (item.statusMessage || item.status) : (item.statusMessageEn || item.statusMessage || item.status))
@@ -4165,6 +4212,7 @@ window.__ModuleLoader__.load({
                                   );
                                 }),
                               ),
+                            ),
                     )
                 /* ---------- TOOL CALLS & LATENCY DASHBOARD ---------- */
                 : h('div', { className: 'dqs-an-split' },
@@ -4932,7 +4980,7 @@ window.__ModuleLoader__.load({
       if (settings.statusbarEnabled) {
         const template = (settings.template || '').trim();
         if (template) labels.push(template);
-        else for (const key of Object.keys(DEFAULT_DOCK_ITEMS)) {
+        else for (const key of ['counts', 'speed', 'ttft', 'session', 'cache', 'durations', 'today', 'total', 'tools']) {
           if (settings.dockItems[key]) labels.push(t(`item.${key}`));
         }
         if (gear) labels.push(t('an.gearTitle'));
@@ -5271,6 +5319,8 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = React.useState(false);
       const [tab, setTab] = React.useState('display');
       const [busy, setBusy] = React.useState(false);
+      const [fxBusy, setFxBusy] = React.useState(false);
+      const [fxInfo, setFxInfo] = React.useState('');
       const [notice, setNotice] = React.useState(null);
       const [tplDraft, setTplDraft] = React.useState(null);
       const [proxyDraft, setProxyDraft] = React.useState(null);
@@ -5715,16 +5765,44 @@ window.__ModuleLoader__.load({
                         ),
                         h('div', { className: 'dqs-field' },
                           h('label', { className: 'dqs-field-label' }, zhFlag ? 'USD → CNY 汇率' : 'USD to CNY rate'),
-                          h('input', {
-                            key: `rate-${settings.pricing?.usdToCnyRate ?? 7.25}`,
-                            type: 'number', step: '0.05', min: '0.1', max: '100', className: 'dqs-input',
-                            defaultValue: String(settings.pricing?.usdToCnyRate ?? 7.25),
-                            disabled: busy,
-                            onBlur: (e) => {
-                              const v = Number(e.currentTarget.value);
-                              if (Number.isFinite(v) && v > 0) void savePatch({ pricing: { ...settings.pricing, usdToCnyRate: v } });
-                            },
-                          }),
+                          h('div', { className: 'dqs-inline' },
+                            h('input', {
+                              key: `rate-${settings.pricing?.usdToCnyRate ?? 7.25}`,
+                              type: 'number', step: '0.0001', min: '0.1', max: '100', className: 'dqs-input',
+                              defaultValue: String(settings.pricing?.usdToCnyRate ?? 7.25),
+                              disabled: busy || fxBusy,
+                              onBlur: (e) => {
+                                const v = Number(e.currentTarget.value);
+                                if (Number.isFinite(v) && v > 0) void savePatch({ pricing: { ...settings.pricing, usdToCnyRate: v } });
+                              },
+                            }),
+                            h('button', {
+                              type: 'button',
+                              className: 'dqs-mini-btn',
+                              disabled: busy || fxBusy,
+                              onClick: async () => {
+                                setFxBusy(true);
+                                setFxInfo('');
+                                try {
+                                  const res = await store.fetchFxRate(true);
+                                  if (res && Number.isFinite(res.rate) && res.rate > 0) {
+                                    const rounded = Math.round(res.rate * 10000) / 10000;
+                                    await savePatch({ pricing: { ...settings.pricing, usdToCnyRate: rounded } });
+                                    setFxInfo(`${rounded} · ${res.source}${res.date ? ` ${res.date}` : ''}`);
+                                  }
+                                } catch (err) {
+                                  const msg = /404|not found|unknown/i.test(String(err?.message || ''))
+                                    ? (zhFlag ? '汇率接口尚未加载，请重启 DSH 宿主后再试。' : 'FX rate endpoint unavailable. Restart DSH host and try again.')
+                                    : (err?.message || (zhFlag ? '获取汇率失败' : 'Failed to fetch FX rate'));
+                                  setFxInfo(msg);
+                                  setNotice({ kind: 'error', text: msg });
+                                } finally {
+                                  setFxBusy(false);
+                                }
+                              },
+                            }, fxBusy ? t('pop.refreshing') : (zhFlag ? '获取官方汇率' : 'Fetch official rate')),
+                          ),
+                          fxInfo ? h('span', { className: 'dqs-hint' }, fxInfo) : null,
                         ),
                         h('div', { className: 'dqs-field' },
                           h('label', { className: 'dqs-field-label' }, zhFlag ? '价格折扣倍率' : 'Discount multiplier'),
@@ -5806,7 +5884,7 @@ window.__ModuleLoader__.load({
                           }),
                         ),
                         h('div', { className: 'dqs-field' },
-                          h('label', { className: 'dqs-field-label' }, zhFlag ? '低余额预警阈值 (0=关闭)' : 'Low balance threshold (0=off)'),
+                          h('label', { className: 'dqs-field-label' }, zhFlag ? '低余额预警阈值 (按显示币种，0=关闭)' : 'Low balance threshold (display currency, 0=off)'),
                           h('input', {
                             key: `lowbal-${settings.alerts?.lowBalanceAmount ?? 0}`,
                             type: 'number', step: '1', min: '0', className: 'dqs-input',
