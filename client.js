@@ -3799,7 +3799,7 @@ window.__ModuleLoader__.load({
 
           // Main Content Area
           h('div', { role: 'tabpanel' },
-          error && !data
+          view !== 'overview' && error && !data
             ? h('div', { className: 'dqs-empty-box' },
                 h('div', { className: 'dqs-tier-high' }, `${t('an.loadError')}: ${error}`),
                 h('div', { className: 'dqs-empty-actions' },
@@ -3810,9 +3810,9 @@ window.__ModuleLoader__.load({
                   }, t('pop.retry')),
                 ),
               )
-            : loading && !data
+            : view !== 'overview' && loading && !data
               ? h('div', { className: 'dqs-empty' }, t('an.loading'))
-              : view !== 'tools' && data && !(summary.requests > 0) && !(speedChartMode === 'calendar' && (data.calendarDays || []).length > 0)
+              : view !== 'tools' && view !== 'overview' && data && !(summary.requests > 0) && !(speedChartMode === 'calendar' && (data.calendarDays || []).length > 0)
                 ? h('div', { className: 'dqs-empty-box' },
                     h('div', { className: 'dqs-muted' }, t('an.noData')),
                     h('div', { className: 'dqs-empty-actions' },
@@ -5716,6 +5716,7 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'dqs-field' },
                           h('label', { className: 'dqs-field-label' }, zhFlag ? 'USD → CNY 汇率' : 'USD to CNY rate'),
                           h('input', {
+                            key: `rate-${settings.pricing?.usdToCnyRate ?? 7.25}`,
                             type: 'number', step: '0.05', min: '0.1', max: '100', className: 'dqs-input',
                             defaultValue: String(settings.pricing?.usdToCnyRate ?? 7.25),
                             disabled: busy,
@@ -5728,6 +5729,7 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'dqs-field' },
                           h('label', { className: 'dqs-field-label' }, zhFlag ? '价格折扣倍率' : 'Discount multiplier'),
                           h('input', {
+                            key: `mult-${settings.pricing?.discountMultiplier ?? 1}`,
                             type: 'number', step: '0.05', min: '0.01', max: '10', className: 'dqs-input',
                             defaultValue: String(settings.pricing?.discountMultiplier ?? 1),
                             disabled: busy,
@@ -5740,6 +5742,7 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'dqs-field' },
                           h('label', { className: 'dqs-field-label' }, zhFlag ? '每日预算上限 (0=关闭)' : 'Daily budget (0=off)'),
                           h('input', {
+                            key: `dbudget-${settings.pricing?.dailyBudget ?? 0}`,
                             type: 'number', step: '1', min: '0', className: 'dqs-input',
                             defaultValue: String(settings.pricing?.dailyBudget ?? 0),
                             disabled: busy,
@@ -5752,6 +5755,7 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'dqs-field' },
                           h('label', { className: 'dqs-field-label' }, zhFlag ? '每月预算上限 (0=关闭)' : 'Monthly budget (0=off)'),
                           h('input', {
+                            key: `mbudget-${settings.pricing?.monthlyBudget ?? 0}`,
                             type: 'number', step: '10', min: '0', className: 'dqs-input',
                             defaultValue: String(settings.pricing?.monthlyBudget ?? 0),
                             disabled: busy,
@@ -5791,6 +5795,7 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'dqs-field' },
                           h('label', { className: 'dqs-field-label' }, zhFlag ? '低余量预警百分比 (0=关闭)' : 'Low remaining % (0=off)'),
                           h('input', {
+                            key: `lowpct-${settings.alerts?.lowRemainingPct ?? 15}`,
                             type: 'number', step: '5', min: '0', max: '99', className: 'dqs-input',
                             defaultValue: String(settings.alerts?.lowRemainingPct ?? 15),
                             disabled: busy || settings.alerts?.enabled === false,
@@ -5803,6 +5808,7 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'dqs-field' },
                           h('label', { className: 'dqs-field-label' }, zhFlag ? '低余额预警阈值 (0=关闭)' : 'Low balance threshold (0=off)'),
                           h('input', {
+                            key: `lowbal-${settings.alerts?.lowBalanceAmount ?? 0}`,
                             type: 'number', step: '1', min: '0', className: 'dqs-input',
                             defaultValue: String(settings.alerts?.lowBalanceAmount ?? 0),
                             disabled: busy || settings.alerts?.enabled === false,
