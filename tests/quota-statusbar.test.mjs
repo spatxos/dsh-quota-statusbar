@@ -697,6 +697,118 @@ test('DeepSeek dual-credential routing works cleanly for both-configured, accoun
   }
 });
 
+
+test('Account augments one native entry and queries only the explicitly selected source', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const { webcrypto } = await import('node:crypto');
+  let plugin, dispose, changed, cursor, hooks;
+  const requests = [];
+  const document = { documentElement: { lang: 'en' }, baseURI: 'https://test.invalid/' };
+  const react = {
+    Fragment: Symbol('fragment'),
+    createElement: (type, props, ...children) => ({ type, props, children: children.flat() }),
+    useState(initial) {
+      const i = cursor++, local = hooks;
+      if (!(i in local)) local[i] = initial;
+      return [local[i], value => { local[i] = typeof value === 'function' ? value(local[i]) : value; }];
+    },
+    useSyncExternalStore: (_, get) => get(), useMemo: f => f(), useEffect: f => f(), useRef: () => ({}),
+  };
+  runInNewContext(await fs.readFile(new URL('../client.js', import.meta.url), 'utf8'), {
+    document, URL, URLSearchParams, crypto: webcrypto,
+    window: { __ModuleLoader__: { load: m => { plugin = m.factory(() => react); } } },
+    fetch: async (url, init) => {
+      const body = init.body && JSON.parse(init.body);
+      requests.push({ url: new URL(url), body });
+      return { ok: true, json: async () => body || { snapshot: { status: 'ok', balance: { amount: 0, currency: 'USD' } } } };
+    },
+  });
+  const original = () => null;
+  const entry = { options: { id: 'account' }, locale: 'settings.account', component: original };
+  const entries = [entry];
+  plugin.apply({ effect() {}, slots: {
+    inject(name, install) { if (name === 'settings.section') dispose = install(); },
+    entries: () => entries, subscribe: (_, fn) => { changed = fn; return () => { changed = null; }; },
+  } });
+  changed();
+  const close = () => {};
+  const [native, card] = entry.component({ close }).children;
+  assert.equal(native.type, original);
+  assert.equal(native.props.close, close);
+  const { store } = card.props;
+  const model = { provider: 'active', model: 'example', adapterId: '' };
+  const key = store.keyFor(model.provider, model.model);
+  store.registerActiveKey(key, model);
+  store.setState({ settingsLoaded: true, adaptersLoaded: true,
+    adapters: [{ id: 'saved', enabled: true, hasCredential: true }, { id: 'missing', enabled: true }],
+    settings: { ...store.state.settings, enabled: true, autoFollowModel: true, disabledAdapters: ['custom:off'],
+      customAdapters: ['on', 'off'].map(id => ({ id, protocol: 'json', kind: 'balance', url: 'https://example.invalid/?secret=hidden' })) },
+  });
+  const states = new Map();
+  function render(node = card) {
+    cursor = 0;
+    hooks = states.get(node.type) || [];
+    states.set(node.type, hooks);
+    const walk = n => n?.children ? [n, ...n.children.flatMap(walk)] : [];
+    return walk(node.type(node.props));
+  }
+  const text = () => render().flatMap(n => n.children.filter(x => typeof x === 'string')).join(' ');
+  const change = (n, value) => n.props.onChange({ currentTarget: { value } });
+  const select = (index, value) => change(render().filter(n => n.type === 'select')[index], value);
+  const query = () => render().find(n => n.children.includes('Check balance')).props.onClick();
+  assert.match(text(), /active \/ example/);
+  assert.equal(requests.length, 0);
+  await query();
+  assert.equal(requests[0].url.searchParams.get('provider'), 'active');
+  assert.match(text(), /\$0\.00/);
+  store.state.snapshots[key].plan = { version: 'NewAPI' };
+  assert.match(text(), /Token allowance · \$0\.00/);
+  store.state.snapshots[key].balance.currency = 'QUOTA';
+  assert.match(text(), /No monetary balance/);
+  document.documentElement.lang = 'zh';
+  assert.match(text(), /未返回金额型余额/);
+  document.documentElement.lang = 'en';
+  select(0, 'provider');
+  assert.doesNotMatch(text(), /missing/);
+  select(1, 'saved');
+  await query();
+  assert.equal(requests[1].url.searchParams.get('adapter'), 'saved');
+  assert.equal(requests[1].url.searchParams.has('provider'), false);
+  select(0, 'json');
+  assert.doesNotMatch(text(), /hidden|custom:off/);
+  select(1, 'custom:on');
+  await query();
+  assert.equal(requests[2].url.searchParams.get('adapter'), 'custom:on');
+  render().find(n => n.children.includes('Add JSON')).props.onClick();
+  const form = render().find(n => typeof n.type === 'function');
+  const fields = render(form).filter(n => n.type === 'input');
+  assert.equal(fields[3].props.type, 'password');
+  ['fresh', 'Fresh', 'https://test.invalid/?key=bad', 'fake-secret', 'data.remaining', 'data.currency'].forEach((v, i) => change(fields[i], v));
+  const submit = async () => {
+    render(form).find(n => n.type === 'button').props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await submit();
+  assert.equal(requests.length, 3);
+  change(fields[2], 'https://test.invalid/balance');
+  await submit();
+  assert.equal(requests.length, 5, 'saving does not refresh active providers');
+  assert.doesNotMatch(JSON.stringify(requests[3].body), /fake-secret/);
+  const def = requests[3].body.settings.customAdapters.at(-1);
+  assert.equal(def.paths.balance, 'data.remaining');
+  assert.equal(def.matchPattern, '');
+  assert.equal(requests[4].body.ref, def.credentialRef);
+  assert.equal(requests[4].body.value, 'fake-secret');
+  assert.equal(render().filter(n => n.type === 'select')[1].props.value, 'custom:fresh');
+  entries.pop(); changed();
+  assert.equal(entry.component, original);
+  entries.push(entry); changed();
+  assert.notEqual(entry.component, original);
+  dispose();
+  assert.equal(entry.component, original);
+  assert.equal(changed, null);
+});
+
 test('Custom relay protocols support NewAPI, OpenAI legacy billing fallback, Sub2API, CPA, and auto-probe', async () => {
   const dir = await makeTempDir('dqs-relays-');
   try {

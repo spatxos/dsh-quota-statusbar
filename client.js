@@ -1500,7 +1500,7 @@ window.__ModuleLoader__.load({
           settingsLoaded: true,
           settings: nextSettings,
         }));
-        if (patchAffectsData(patch)) {
+        if (patchAffectsData(patch) && !opts.deferRefresh) {
           this.refetchAllActive('poll');
         }
         return nextSettings;
@@ -1527,8 +1527,9 @@ window.__ModuleLoader__.load({
         return nextSettings;
       }
 
-      async saveCredential(ref, value, remove = false) {
+      async saveCredential(ref, value, remove = false, { deferRefresh = false } = {}) {
         const res = await apiRequest('/credentials', { method: 'POST', body: { ref, value, remove } });
+        if (deferRefresh) return res;
         void this.loadAdapters();
         this.refetchAllActive('manual');
         return res;
@@ -4598,15 +4599,121 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function SettingsCard({ store, t: tProp }) {
+    // settings.section has no account child slot. Do not register a second menu
+    // entry or replace the native inject/locale. Skip incompatible hosts.
+    function attachAccountBalance(slots, store) {
+      if (typeof slots.entries !== 'function' || typeof slots.subscribe !== 'function') return () => {};
+      let mounted, restore, disposed = false;
+      const sync = () => {
+        if (disposed) return;
+        const entry = slots.entries('settings.section').find(e => e.options.id === 'account' && e.locale === 'settings.account');
+        if (entry === mounted) return;
+        restore?.();
+        restore = undefined;
+        mounted = entry;
+        if (!entry || !Object.getOwnPropertyDescriptor(entry, 'component')?.writable) return;
+        const Original = entry.component;
+        function AccountWithBalance(props) {
+          return h(Fragment, null, h(Original, props), !disposed && h(AccountBalance, { store }));
+        }
+        entry.component = AccountWithBalance;
+        restore = () => {
+          if (entry.component === AccountWithBalance) entry.component = Original;
+        };
+      };
+      const off = slots.subscribe('settings.section', sync);
+      sync();
+      return () => { disposed = true; off(); restore?.(); };
+    }
+
+    function balanceText(snapshot, zhFlag) {
+      if (!snapshot) return zhFlag ? '待查询' : 'Not queried';
+      if (snapshot.status !== 'ok') return zhFlag ? '查询失败，请检查配置' : 'Query failed. Check settings.';
+      const { amount, currency } = snapshot.balance || {};
+      const code = typeof currency === 'string' ? currency.toUpperCase() : '';
+      if (!Number.isFinite(amount) || !/^[A-Z]{3}$/.test(code) || code === 'TOK') {
+        return zhFlag ? '未返回金额型余额' : 'No monetary balance reported';
+      }
+      const token = snapshot.plan?.version === 'NewAPI' || snapshot.windows?.some(w => w.labelEn === 'Token quota');
+      const label = token ? (zhFlag ? '令牌额度' : 'Token allowance') : (zhFlag ? '接口金额' : 'Reported amount');
+      return `${label} · ${formatCurrencyAmount(amount, code)}`;
+    }
+
+    function AccountBalance({ store }) {
+      const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+      const [source, setSource] = React.useState('current');
+      const [selection, setSelection] = React.useState('');
+      const [adding, setAdding] = React.useState(false);
+      const [busy, setBusy] = React.useState(false);
+      const [failed, setFailed] = React.useState('');
+      const cfg = state.settings;
+      if (!state.settingsLoaded || !cfg.enabled) return null;
+      const cn = isZhFallback();
+      const current = source === 'current';
+      const json = source === 'json';
+      const choices = json
+        ? cfg.customAdapters.filter(a => a.protocol === 'json' && a.kind === 'balance').map(a => ({ id: `custom:${a.id}`, name: a.name }))
+        : state.adapters.filter(a => a.enabled && a.hasCredential && !a.isCustom);
+      const available = choices.filter(a => !cfg.disabledAdapters.includes(a.id));
+      const adapter = !current && available.some(a => a.id === selection) ? selection : '';
+      const active = [...store.activeKeys.values()].filter(a => a.provider && !a.adapterId);
+      // Never pick a random session when more than one composer is visible.
+      const modelInfo = active.length === 1 ? active[0] : active.length ? null : state.defaultModel;
+      const provider = current && cfg.autoFollowModel ? modelInfo?.provider || '' : '';
+      const model = provider ? modelInfo.model || '' : '';
+      const key = store.keyFor(provider, model, adapter);
+      const snap = state.snapshots[key];
+      const ready = Boolean(provider || adapter);
+      const run = async (list) => {
+        if (busy || (!list && !ready)) return;
+        setBusy(true);
+        setFailed('');
+        try {
+          const result = list ? await store.loadAdapters() : await store.fetchQuota(provider, model, adapter, 'manual');
+          if (!result) setFailed(list ? 'list' : key);
+        } catch { setFailed(list ? 'list' : key); }
+        finally { setBusy(false); }
+      };
+      const title = cn ? '接口余额' : 'API balance';
+      return h('section', { className: 'dqs-card', 'aria-label': title, style: { padding: 14, marginTop: 12 } },
+        h('strong', null, title),
+        h('div', { className: 'dqs-hint' }, cn ? '令牌可用额度不等于账户余额。仅查询所选来源。' : 'Token allowance is not account balance. Only the selected source is queried.'),
+        h('div', { className: 'dqs-inline', style: { flexWrap: 'wrap', marginTop: 8 } },
+          h('select', { className: 'dqs-select', 'aria-label': cn ? '余额来源' : 'Balance source', value: source, disabled: busy,
+            onChange: e => {
+              const next = e.currentTarget.value;
+              setSource(next); setSelection(''); setAdding(false); setFailed('');
+              if (next === 'provider' && !state.adaptersLoaded) void run(true);
+            } },
+            h('option', { value: 'current' }, cn ? '当前模型' : 'Current model'),
+            h('option', { value: 'provider' }, cn ? '已配置供应商' : 'Configured provider'),
+            h('option', { value: 'json' }, cn ? '自定义 JSON' : 'Custom JSON')),
+          !current && h('select', { className: 'dqs-select', 'aria-label': cn ? '查询对象' : 'Adapter', value: adapter, disabled: busy,
+            onChange: e => { setSelection(e.currentTarget.value); setFailed(''); } },
+            h('option', { value: '' }, cn ? '请选择' : 'Select…'),
+            available.map(a => h('option', { key: a.id, value: a.id }, a.name || a.id))),
+          source === 'provider' && h('button', { type: 'button', className: 'dqs-mini-btn', disabled: busy, onClick: () => run(true) }, cn ? '重载列表' : 'Reload list'),
+          json && h('button', { type: 'button', className: 'dqs-mini-btn', 'aria-expanded': adding, onClick: () => setAdding(!adding) }, adding ? (cn ? '收起' : 'Close') : (cn ? '添加 JSON' : 'Add JSON')),
+          h('button', { type: 'button', className: 'dqs-mini-btn', disabled: !ready || busy || state.loading[key], onClick: () => run(false) }, cn ? '查询余额' : 'Check balance')),
+        current && provider && h('div', { className: 'dqs-hint', style: { overflowWrap: 'anywhere' } },
+          !active.length && (cn ? '默认模型 · ' : 'Default model · '), [provider, model].filter(Boolean).join(' / ')),
+        h('div', { role: 'status' }, busy || (ready && state.loading[key]) ? (cn ? '读取中…' : 'Loading…')
+          : failed === key || failed === 'list' ? (cn ? '读取失败，请重试' : 'Could not load. Try again.')
+          : ready ? balanceText(snap, cn) : current ? (cn ? '无法确定当前来源，请选择供应商' : 'Current source unavailable. Select a provider.') : null),
+        ready && snap?.fetchedAt && h('div', { className: 'dqs-hint' }, cn ? '上次查询：' : 'Last query: ', new Date(snap.fetchedAt).toLocaleString()),
+        adding && h(SettingsCard, { store, onBalanceAdded: id => { setSelection(id); setAdding(false); setFailed(''); } }));
+    }
+
+    function SettingsCard({ store, t: tProp, onBalanceAdded }) {
+      const balanceOnly = Boolean(onBalanceAdded);
       const state = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
       const t = React.useMemo(() => createFallbackT(tProp), [tProp]);
       const zhFlag = isZhLocale(t);
       const settings = state.settings;
       const dockItems = settings.dockItems || DEFAULT_DOCK_ITEMS;
 
-      const [open, setOpen] = React.useState(false);
-      const [tab, setTab] = React.useState('display');
+      const [open, setOpen] = React.useState(balanceOnly);
+      const [tab, setTab] = React.useState(balanceOnly ? 'extensions' : 'display');
       const [busy, setBusy] = React.useState(false);
       const [notice, setNotice] = React.useState(null);
       const [tplDraft, setTplDraft] = React.useState(null);
@@ -4630,7 +4737,7 @@ window.__ModuleLoader__.load({
       const [customForm, setCustomForm] = React.useState({
         id: '',
         name: '',
-        protocol: 'auto',
+        protocol: balanceOnly ? 'json' : 'auto',
         kind: 'balance',
         matchPattern: '',
         url: '',
@@ -4648,8 +4755,8 @@ window.__ModuleLoader__.load({
       });
 
       React.useEffect(() => {
-        if (open) void store.loadAdapters();
-      }, [open, store]);
+        if (open && !balanceOnly) void store.loadAdapters();
+      }, [open, store, balanceOnly]);
 
       const savePatch = async (patch, msgKey = 'msg.saved') => {
         setBusy(true);
@@ -4788,7 +4895,13 @@ window.__ModuleLoader__.load({
         try {
           const parsed = new URL(rawUrl);
           urlValid = (parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password;
+          if (balanceOnly) urlValid &&= parsed.protocol === 'https:' && !parsed.search && !parsed.hash && rawUrl.length <= 512;
         } catch {}
+        if (balanceOnly && (!urlValid || !/^[a-z0-9_-]{1,64}$/.test(customForm.id.trim()) || !customForm.balance.trim()
+            || settings.customAdapters.some(a => a.id === id))) {
+          setNotice({ kind: 'error', text: zhFlag ? '请填写新 ID（小写字母、数字、_、-）、无参数 HTTPS 地址与余额路径。' : 'Use a new ID (a-z, 0-9, _, -), HTTPS URL without parameters and a balance path.' });
+          return;
+        }
         if (!id || !urlValid) {
           setNotice({
             kind: 'error',
@@ -4799,7 +4912,9 @@ window.__ModuleLoader__.load({
           return;
         }
         const rawRef = (customForm.credentialRef.trim() || `QUOTA_CUSTOM_${id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_KEY`).toUpperCase().replace(/[^A-Z0-9_]/g, '_');
-        const credRef = rawRef.startsWith('QUOTA_') ? rawRef : `QUOTA_CUSTOM_${rawRef}`;
+        // A deleted adapter may have left a credential behind. Never reuse it for a new URL.
+        const credRef = balanceOnly ? `QUOTA_CUSTOM_${crypto.getRandomValues(new Uint32Array(4)).join('_')}_KEY`
+          : rawRef.startsWith('QUOTA_') ? rawRef : `QUOTA_CUSTOM_${rawRef}`;
         const newDef = {
           id,
           name: customForm.name.trim() || id,
@@ -4828,14 +4943,15 @@ window.__ModuleLoader__.load({
         setNotice(null);
         try {
           // Persist adapter definition FIRST so an invalid/rejected entry never leaves an orphaned secret
-          const saved = await store.updateSettings({ customAdapters: list });
-          const confirmed = (saved.customAdapters || []).some((x) => x.id === id);
+          const saved = await store.updateSettings({ customAdapters: list }, { deferRefresh: balanceOnly });
+          const confirmed = (saved.customAdapters || []).some((x) => x.id === id && (!balanceOnly || (x.url === rawUrl && x.credentialRef === credRef)));
           if (!confirmed) {
             throw new Error(zhFlag ? '适配器配置未通过安全校验（请检查地址是否合法）' : 'Adapter rejected by validation (check URL)');
           }
           if (customForm.apiKey.trim()) {
-            await store.saveCredential(credRef, customForm.apiKey.trim(), false);
+            await store.saveCredential(credRef, customForm.apiKey.trim(), false, { deferRefresh: balanceOnly });
           }
+          if (balanceOnly) return onBalanceAdded(`custom:${id}`);
           await store.loadAdapters();
           setCustomForm({
             id: '', name: '', protocol: 'auto', kind: 'balance', matchPattern: '', url: '', method: 'GET',
@@ -4844,7 +4960,8 @@ window.__ModuleLoader__.load({
           });
           setNotice({ kind: 'success', text: t('msg.saved') });
         } catch (err) {
-          setNotice({ kind: 'error', text: err?.message || String(err) });
+          if (balanceOnly) setCustomForm(p => ({ ...p, apiKey: '' }));
+          setNotice({ kind: 'error', text: balanceOnly ? (zhFlag ? '未能完成保存，请在插件设置检查适配器及凭据。' : 'Save incomplete. Check the adapter and credential in plugin settings.') : err?.message || String(err) });
         } finally {
           setBusy(false);
         }
@@ -4858,8 +4975,8 @@ window.__ModuleLoader__.load({
 
       const presets = zhFlag ? PRESET_TEMPLATES : PRESET_TEMPLATES_EN;
 
-      return h('li', { className: 'dqs-card', 'data-open': open ? 'true' : 'false' },
-        h('button', {
+      return h(balanceOnly ? 'div' : 'li', { className: 'dqs-card', 'data-open': open ? 'true' : 'false' },
+        !balanceOnly && h('button', {
           type: 'button',
           className: 'dqs-card-header',
           'aria-expanded': open ? 'true' : 'false',
@@ -4876,7 +4993,7 @@ window.__ModuleLoader__.load({
 
         open
           ? h('div', { className: 'dqs-card-body' },
-              h('div', { className: 'dqs-tabs', role: 'tablist' },
+              !balanceOnly && h('div', { className: 'dqs-tabs', role: 'tablist' },
                 [
                   ['display', t('tab.display')],
                   ['providers', state.adaptersLoaded ? `${t('tab.providers')} (${state.adapters.length})` : t('tab.providers')],
@@ -5557,9 +5674,9 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'dqs-row dqs-row-block' },
                       h('div', { className: 'dqs-copy' },
                         h('span', { className: 'dqs-label' }, t('ext.customTitle')),
-                        h('span', { className: 'dqs-hint' }, t('ext.customHint')),
+                        h('span', { className: 'dqs-hint' }, balanceOnly ? (zhFlag ? 'HTTPS GET · 仅填写金额路径，不要填写令牌数。密钥只填入 API Key 栏（Bearer）。' : 'HTTPS GET · Map a monetary amount, not a token count. Enter secrets only in API key (Bearer).') : t('ext.customHint')),
                       ),
-                      (settings.customAdapters || []).length > 0
+                      !balanceOnly && (settings.customAdapters || []).length > 0
                         ? h('div', { className: 'dqs-custom-list' },
                             settings.customAdapters.map((c) =>
                               h('div', { key: c.id, className: 'dqs-custom-row' },
@@ -5581,7 +5698,7 @@ window.__ModuleLoader__.load({
                         : null,
 
                       // One-click relay protocol presets (NewAPI / Sub2API / CPA / Auto / Custom JSON)
-                      h('div', { className: 'dqs-preset-row' },
+                      !balanceOnly && h('div', { className: 'dqs-preset-row' },
                         h('span', { className: 'dqs-hint' }, zhFlag ? '快速填充模板:' : 'Relay presets:'),
                         [
                           {
@@ -5616,7 +5733,7 @@ window.__ModuleLoader__.load({
                       ),
 
                       h('div', { className: 'dqs-form-grid' },
-                        h('div', { className: 'dqs-field' },
+                        !balanceOnly && h('div', { className: 'dqs-field' },
                           h('label', { className: 'dqs-field-label' }, zhFlag ? '网关协议类型' : 'Gateway protocol'),
                           h(MenuField, {
                             className: 'dqs-select',
@@ -5651,7 +5768,7 @@ window.__ModuleLoader__.load({
                             onChange: (e) => setCustomForm((p) => ({ ...p, name: e.currentTarget.value })),
                           }),
                         ),
-                        h('div', { className: 'dqs-field' },
+                        !balanceOnly && h('div', { className: 'dqs-field' },
                           h('label', { className: 'dqs-field-label' }, zhFlag ? '模型/供应商匹配正则' : 'Model/provider regex'),
                           h('input', {
                             type: 'text',
@@ -5664,7 +5781,7 @@ window.__ModuleLoader__.load({
                         h('div', { className: 'dqs-field dqs-span-2' },
                           h('label', { className: 'dqs-field-label' },
                             customForm.protocol === 'json'
-                              ? (zhFlag ? '查询接口地址 (HTTPS/HTTP)' : 'Endpoint URL')
+                              ? (zhFlag ? (balanceOnly ? '查询接口地址 (HTTPS)' : '查询接口地址 (HTTPS/HTTP)') : 'Endpoint URL')
                               : (zhFlag ? '中转站 Base URL（如 https://newapi.xxx.com 或 http://127.0.0.1:8317）' : 'Relay Base URL (e.g. https://newapi.example.com or http://127.0.0.1:8317)'),
                           ),
                           h('input', {
@@ -5691,7 +5808,7 @@ window.__ModuleLoader__.load({
                         ),
                         customForm.protocol === 'json'
                           ? h(Fragment, null,
-                              h('div', { className: 'dqs-field' },
+                              !balanceOnly && h('div', { className: 'dqs-field' },
                                 h('label', { className: 'dqs-field-label' }, zhFlag ? '数据类型 / 方法' : 'Kind / Method'),
                                 h('div', { className: 'dqs-inline' },
                                   h(MenuField, {
@@ -5714,7 +5831,7 @@ window.__ModuleLoader__.load({
                                   ),
                                 ),
                               ),
-                              h('div', { className: 'dqs-field' },
+                              !balanceOnly && h('div', { className: 'dqs-field' },
                                 h('label', { className: 'dqs-field-label' }, zhFlag ? '认证头 / 前缀' : 'Auth header / prefix'),
                                 h('div', { className: 'dqs-inline' },
                                   h('input', {
@@ -5809,7 +5926,7 @@ window.__ModuleLoader__.load({
                       ),
                     ),
 
-                    h('div', { className: 'dqs-row dqs-row-block' },
+                    !balanceOnly && h('div', { className: 'dqs-row dqs-row-block' },
                       h('div', { className: 'dqs-copy' },
                         h('span', { className: 'dqs-label' }, t('ext.dropinTitle')),
                         h('span', { className: 'dqs-hint' }, t('ext.dropinHint')),
@@ -5849,7 +5966,7 @@ window.__ModuleLoader__.load({
                   role: notice?.kind === 'error' ? 'alert' : 'status',
                   'aria-live': notice?.kind === 'error' ? 'assertive' : 'polite',
                 }, notice?.text || ''),
-                h('button', {
+                !balanceOnly && h('button', {
                   type: 'button',
                   className: 'dqs-btn',
                   disabled: busy,
@@ -6594,6 +6711,7 @@ window.__ModuleLoader__.load({
         };
 
         // 1. Settings Card in Settings → Plugins
+        ctx.slots.inject('settings.section', () => attachAccountBalance(ctx.slots, store));
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config',
           key: PLUGIN_ID,
