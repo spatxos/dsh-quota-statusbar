@@ -4148,7 +4148,8 @@ window.__ModuleLoader__.load({
                                             ? wins.map((w) => {
                                                 const rem = Number.isFinite(w.remainingPercent) ? Math.round(w.remainingPercent) : null;
                                                 const wTier = rem != null ? (rem <= 15 ? 'high' : (rem <= 40 ? 'mid' : 'low')) : 'neutral';
-                                                const resetStr = w.resetsAt ? formatResetCountdown(w.resetsAt, zhFlag) : '';
+                                                const cd = w.resetsAt ? formatResetCountdown(w.resetsAt, Date.now(), zhFlag, Boolean(w.expires)) : null;
+                                                const resetStr = cd ? [cd.countdown, cd.exact].filter(Boolean).join(' · ') : '';
                                                 return h('div', { key: w.id || w.label, className: 'dqs-overview-win' },
                                                   h('div', { className: 'dqs-overview-wrow' },
                                                     h('span', { className: 'dqs-muted' }, zhFlag ? w.label : (w.labelEn || w.label)),

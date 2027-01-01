@@ -177,4 +177,8 @@ test('Client helpers handle multi-currency cost, discount multiplier, quota aler
   assert.match(csv, /EstCost\(USD\)/);
   assert.match(csv, /"\/tmp\/my,proj"/);
   assert.match(csv, /1\.00,0\.50/);
+
+  // Regression guard: overview tab must format formatResetCountdown({ countdown, exact }) into a string, never pass the object as a React child
+  assert.match(source, /formatResetCountdown\(w\.resetsAt,\s*Date\.now\(\),\s*zhFlag/);
+  assert.match(source, /\[cd\.countdown,\s*cd\.exact\]\.filter\(Boolean\)\.join/);
 });
