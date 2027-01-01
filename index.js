@@ -103,6 +103,7 @@ const AGENT_WRITABLE_SETTINGS_KEYS = new Set([
   'speedDisplayMode',
   'statusbarEnabled',
   'turnRateLineEnabled',
+  'turnRateCompact',
   'replaceNativeStats',
   'hideExternalStatsConfig',
   'dockItems',

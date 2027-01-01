@@ -78,6 +78,10 @@ test('normalizeSettings sanitizes bounds, enforces QUOTA_ custom refs, and strip
   assert.equal(normalizeSettings({ speedDisplayMode: 'invalid' }).speedDisplayMode, 'latest');
   assert.equal(s.refreshIntervalSec, 60);
   assert.equal(s.replaceNativeStats, true);
+  assert.equal(s.turnRateCompact, false);
+  assert.equal(normalizeSettings({}).turnRateCompact, false);
+  assert.equal(normalizeSettings({ turnRateCompact: true }).turnRateCompact, true);
+  assert.equal(normalizeSettings({ turnRateCompact: 'yes' }).turnRateCompact, false);
   assert.equal(s.dockItems.total, true);
   assert.equal(s.dockItems.speed, true);
   assert.equal(s.providerOverrides.grok.extra.teamId, 'team-1');
@@ -341,6 +345,80 @@ test('Custom HTTP adapter, drop-in .mjs adapter, and programmatic registerAdapte
     assert.equal(reg.resolveAdapter({ provider: 'cordis-prov', model: 'm' }).adapter, null);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('compact turn action is independent, falls back to the original footer, and labels estimates in both locales', async () => {
+  const source = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
+  let client, layout, seat, mode;
+  const window = { __ModuleLoader__: { load: entry => { client = entry; } } };
+  const document = { documentElement: { lang: 'en' }, body: {} };
+  runInNewContext(source, { window, document, clearTimeout });
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useSyncExternalStore: (_, read) => read(), useMemo: read => read(),
+    useRef: () => ({ current: { ownerDocument: document } }),
+    useEffect() {}, useLayoutEffect: fn => { layout = fn; },
+    useState: initial => initial === ''
+      ? [mode, next => { mode = typeof next === 'function' ? next(mode) : next; }]
+      : [seat, next => { seat = next; }],
+  };
+  const dom = { createPortal: (node, target) => ({ node, target }) };
+  const plugin = client.factory(id => id === 'react' ? react : dom);
+  const slots = {};
+  plugin.apply({ effect() {}, slots: {
+    inject(name, setup) { if (name.startsWith('conversation.chat.')) setup(); },
+    register(options, component) { slots[options.name] = { options, component }; },
+  } });
+  const { component: Footer, options } = slots['conversation.chat.turnTail'];
+  const action = slots['conversation.chat.assistant-actions'].component();
+  const tail = { querySelector: selector => selector === `.${action.props.className}` ? target : null };
+  const target = { closest: () => tail };
+  const turn = { avgTps: 42, segments: 2, ttftMs: 300, estCostCny: 1.25, isFallbackPrice: true,
+    endTs: 1700000000000 };
+  const settings = { enabled: true, turnRateLineEnabled: true, turnRateCompact: true };
+  const store = { getSnapshot: () => ({ settings,
+    dockSummaryByKey: { 's|': { sessionTurns: { 7: turn } } } }) };
+  const render = lang => Footer({ ...options.inject(), store, sessionId: 's', turn: { turn: 7 }, t: () => lang });
+  // The compact style is opt-in and must not change the default full footer line.
+  settings.turnRateCompact = false;
+  assert.equal(render('en').props.className, 'dqs-turn-rate');
+  assert.equal(render('en').props['data-dsh-turn-rate'], '7');
+  settings.turnRateLineEnabled = false;
+  assert.equal(render('en'), null);
+  settings.turnRateLineEnabled = true;
+  settings.turnRateCompact = true;
+  // Regression guard for a nullish hostTurn when a cost is available.
+  assert.match(source, /hostTurn\?\.isFallbackPrice/);
+  assert.doesNotMatch(source, /typeof hostTurn\.isFallbackPrice/);
+  for (const lang of ['en', 'zh']) {
+    seat = null; mode = '';
+    const compact = render(lang);
+    const [marker, fallback] = compact.type(compact.props).children;
+    assert.equal(fallback.props.className, 'dqs-turn-rate');
+    marker.props.ref.current = { closest: () => tail };
+    layout();
+    const portal = compact.type(compact.props).children[1];
+    assert.equal(portal.target, target);
+    const button = () => portal.node.type(portal.node.props).children;
+    assert.equal(button()[0].children[0], lang === 'zh' ? '预估 ¥1.25' : 'Est. ¥1.25');
+    button()[0].props.onClick({ stopPropagation() {} });
+    const popup = button()[1];
+    assert.equal(popup.target, document.body);
+    const text = JSON.stringify(popup.node.children);
+    assert.match(text, lang === 'zh' ? /非实际扣费/ : /not a charge/);
+    assert.match(text, lang === 'zh' ? /通用参考价/ : /Fallback rates/);
+    assert.match(text, lang === 'zh' ? /首字延迟/ : /TTFT/);
+    assert.match(text, lang === 'zh' ? /时间/ : /Time/);
+    button()[0].props.onClick({ stopPropagation() {} });
+    assert.equal(button()[0].props['aria-expanded'], false);
+  }
+  turn.estCostCny = 0.003;
+  assert.equal(render('en').props.cost, 'Est. <¥0.01');
+  for (turn.estCostCny of [0, -1, NaN, Infinity, undefined]) {
+    const { cost, speed } = render('en').props;
+    assert.equal(cost, '');
+    assert.match(speed, /42.*tok\/s/);
   }
 });
 

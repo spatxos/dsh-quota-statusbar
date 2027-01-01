@@ -26,6 +26,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   statusbarEnabled: true,
   /** Show compact rate, token & estimated-cost summary line below each completed assistant turn */
   turnRateLineEnabled: true,
+  /** Show the per-turn summary as a compact action button instead of the full footer line */
+  turnRateCompact: false,
   /** Replace DSH's shipped activity/usage pills in conversation.composer.dock */
   replaceNativeStats: true,
   /** Also hide co-installed dsh-statusbar-config (`stats`) to avoid duplicate rows (disable to keep it visible) */
@@ -371,6 +373,7 @@ export function normalizeSettings(input, base = DEFAULT_SETTINGS) {
     speedDisplayMode: VALID_SPEED_MODES.has(src.speedDisplayMode) ? src.speedDisplayMode : b.speedDisplayMode,
     statusbarEnabled: typeof src.statusbarEnabled === 'boolean' ? src.statusbarEnabled : Boolean(b.statusbarEnabled),
     turnRateLineEnabled: typeof src.turnRateLineEnabled === 'boolean' ? src.turnRateLineEnabled : Boolean(b.turnRateLineEnabled),
+    turnRateCompact: typeof src.turnRateCompact === 'boolean' ? src.turnRateCompact : Boolean(b.turnRateCompact),
     replaceNativeStats: typeof src.replaceNativeStats === 'boolean' ? src.replaceNativeStats : Boolean(b.replaceNativeStats),
     hideExternalStatsConfig: typeof src.hideExternalStatsConfig === 'boolean' ? src.hideExternalStatsConfig : Boolean(b.hideExternalStatsConfig),
     dockItems,
