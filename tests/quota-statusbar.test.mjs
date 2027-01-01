@@ -201,6 +201,78 @@ test('BigModel quota and subscription normalizers produce exact used/remaining a
   assert.equal(sub.renewAt, '');
 });
 
+test('non-loopback display changes survive polls and reload without a settings POST', async () => {
+  const saved = new Map();
+  const storage = { getItem: k => saved.get(k), setItem: (k, v) => saved.set(k, v) };
+  const requests = [];
+  const make = () => displayFixture('https://example.invalid/', storage, async (_, opts) => {
+    requests.push(opts.method);
+    return Response.json({ settings: { dockItems: { speed: false }, providerOverrides: { demo: {} } } });
+  });
+  const store = await make();
+  await store.loadSettings();
+  const keys = ['speed', 'ttft', 'session', 'cache', 'counts', 'durations', 'today', 'total', 'tools'];
+  for (const value of [true, false, true]) {
+    for (const key of keys) await store.setMetric(key, value);
+    await store.loadSettings();
+    for (const key of keys) assert.equal(store.state.settings.dockItems[key], value);
+  }
+  await store.updateSettings({ turnRateLineEnabled: false });
+  const next = await make();
+  await next.loadSettings();
+  assert.equal(next.state.settings.turnRateLineEnabled, false);
+  assert.equal(next.state.settings.dockItems.speed, true);
+  assert.ok(requests.every(method => method === 'GET'));
+  assert.doesNotMatch([...saved.values()].join(''), /providerOverrides/);
+  const blocked = await displayFixture('https://example.invalid/', {
+    getItem() { throw Error('unavailable'); }, setItem() { throw Error('unavailable'); },
+  }, async () => Response.json({ settings: {} }));
+  await blocked.loadSettings();
+  await blocked.setMetric('total', true);
+  assert.ok(blocked.state.displayTemporary && blocked.state.settings.dockItems.total);
+});
+
+async function displayFixture(url, localStorage, fetch) {
+  const { runInNewContext } = await import('node:vm');
+  const source = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
+  let client;
+  const window = { location: new URL(url), localStorage, setTimeout, clearTimeout,
+    __ModuleLoader__: { load(entry) { client = entry; } } };
+  runInNewContext(source.replace("inject: ['slots', 'locale'],", 'ClientQuotaStore,'),
+    { window, fetch, URL, URLSearchParams, AbortController });
+  const { ClientQuotaStore } = client.factory(() => ({}));
+  return new ClientQuotaStore();
+}
+
+test('rapid local changes coalesce in order; failed writes roll back and stale reads lose', async () => {
+  const writes = [];
+  let release, fail = false;
+  const gate = new Promise(resolve => { release = resolve; });
+  const store = await displayFixture('http://localhost/', {}, async (_, opts) => {
+    const settings = JSON.parse(opts.body).settings;
+    writes.push(settings);
+    await gate;
+    return fail ? Response.json({ ok: false }, { status: 403 }) : Response.json({ settings });
+  });
+  store.state.settingsLoaded = true;
+  const old = store.dockRevision;
+  const first = store.setMetric('speed', false);
+  void store.setMetric('ttft', false);
+  void store.setMetric('total', true);
+  assert.equal(store.state.settings.dockItems.total, true);
+  assert.equal(writes.length, 1);
+  release();
+  await first;
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].dockItems.speed, false);
+  assert.equal(writes[1].dockItems.ttft, false);
+  assert.equal(writes[1].dockItems.total, true);
+  assert.equal(store.acceptSettings({}, old).dockItems.total, true);
+  fail = true;
+  await store.setMetric('total', false);
+  assert.ok(store.state.dockError && store.state.settings.dockItems.total);
+});
+
 test('Model-based automatic routing covers all 12 built-in providers and custom overrides', async () => {
   const dir = await makeTempDir('dqs-route-');
   try {
